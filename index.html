@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>Tic-tac-toe</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: rgba(255, 255, 255, .06);
+    --border: rgba(255, 255, 255, .1);
+    --text: #e5e7eb;
+    --muted: #9ca3af;
+    --x: #22d3ee;
+    --o: #f472b6;
+    --accent: #818cf8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: radial-gradient(120% 100% at 50% 0%, #16203c 0%, var(--bg) 60%);
+    color: var(--text);
+    display: flex;
+    justify-content: center;
+    touch-action: manipulation;
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #app {
+    width: min(100%, 480px);
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: max(14px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+             max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px 12px; }
+  h1 { font-size: 1.35rem; margin: 0; letter-spacing: .02em; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
+  button:active { transform: scale(.97); }
+  #muteBtn {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    width: 42px; height: 42px; font-size: 1.15rem; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* ---------- Menu ---------- */
+  .menu-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 18px;
+    padding: 22px; display: flex; flex-direction: column; gap: 12px; margin-top: 8px;
+  }
+  .menu-card h2 {
+    font-size: .8rem; text-transform: uppercase; letter-spacing: .12em;
+    color: var(--muted); margin: 6px 0 0;
+  }
+  .mode-row, .scoring-row { display: flex; gap: 10px; }
+  .mode-btn, .chip {
+    flex: 1; padding: 13px 10px; border-radius: 12px;
+    background: rgba(255,255,255,.04); border: 1px solid var(--border);
+    transition: background .15s ease, transform .08s ease;
+  }
+  .chip { border-radius: 999px; padding: 10px 8px; }
+  .mode-btn.selected, .chip.selected {
+    background: var(--accent); border-color: transparent; color: #0b1020; font-weight: 700;
+  }
+  .play-btn {
+    margin-top: 8px; padding: 15px; font-size: 1.1rem; font-weight: 800;
+    background: var(--accent); color: #0b1020; border: none; border-radius: 14px;
+    transition: transform .08s ease, filter .15s ease;
+  }
+  .play-btn:hover { filter: brightness(1.08); }
+  .hint { color: var(--muted); font-size: .82rem; line-height: 1.5; margin: 4px 0 0; text-align: center; }
+
+  /* ---------- Play ---------- */
+  #playScreen { display: flex; flex-direction: column; gap: 14px; align-items: center; }
+  #scoreboard {
+    width: 100%; max-width: 420px; display: flex; align-items: baseline; gap: 10px;
+    font-size: 1.05rem; padding: 2px 4px;
+  }
+  .tally b { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+  #tallyX { color: var(--x); }
+  #tallyO { color: var(--o); }
+  .dash { color: var(--muted); }
+  #scoringLabel { margin-left: auto; color: var(--muted); font-size: .85rem; }
+  #scoreboard.single .tally, #scoreboard.single .dash { display: none; }
+  @keyframes scorePop { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+  .tally.pop { animation: scorePop .35s ease; display: inline-block; }
+
+  #turnIndicator {
+    display: flex; align-items: center; gap: 9px;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 999px; padding: 7px 18px; font-size: 1rem;
+  }
+  #turnMark { font-weight: 800; font-size: 1.25rem; line-height: 1; }
+  #turnMark.turn-x { color: var(--x); text-shadow: 0 0 14px rgba(34, 211, 238, .9); }
+  #turnMark.turn-o { color: var(--o); text-shadow: 0 0 14px rgba(244, 114, 182, .9); }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+  #turnIndicator.thinking #turnMark { animation: pulse 1s ease infinite; }
+
+  #boardWrap { position: relative; width: 100%; max-width: 420px; }
+  #board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .cell {
+    aspect-ratio: 1; border-radius: 16px;
+    background: var(--panel); border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    transition: transform .08s ease, background .15s ease;
+    padding: 0;
+  }
+  .cell:not([data-mark]):hover { background: rgba(255,255,255,.1); }
+  .cell:active { transform: scale(.93); }
+  .cell svg { width: 76%; height: 76%; overflow: visible; }
+  .cell .mark {
+    fill: none; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round;
+    stroke-dasharray: 1; stroke-dashoffset: 1;
+    transition: stroke-dashoffset .25s ease;
+  }
+  .cell.resetting .mark { transition: none; }
+  .cell[data-mark="X"] .mark-x { stroke: var(--x); stroke-dashoffset: 0; }
+  .cell[data-mark="O"] .mark-o { stroke: var(--o); stroke-dashoffset: 0; }
+  @keyframes pop { 0% { transform: scale(.55); } 55% { transform: scale(1.14); } 100% { transform: scale(1); } }
+  .cell svg.pop { animation: pop .28s ease; }
+
+  #board.won .cell:not(.win-cell) svg { opacity: .3; transition: opacity .4s ease; }
+  #board.won .cell.win-cell svg { filter: drop-shadow(0 0 7px rgba(255,255,255,.35)); }
+
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-7px); } 40% { transform: translateX(6px); }
+    60% { transform: translateX(-4px); } 80% { transform: translateX(3px); }
+  }
+  #boardWrap.shake { animation: shake .35s ease; }
+
+  #winLine, #fxCanvas {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  #winLine { z-index: 4; }
+  #fxCanvas { z-index: 5; }
+  #winLineEl {
+    stroke-width: 7; stroke-linecap: round; opacity: 0;
+    transition: stroke-dashoffset .45s ease;
+    filter: drop-shadow(0 0 6px rgba(255,255,255,.25));
+  }
+
+  .play-hint { color: var(--muted); font-size: .78rem; margin: 0; }
+
+  /* ---------- Round-end banner ---------- */
+  .banner {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(4, 6, 14, .55);
+    backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+    padding: 20px;
+  }
+  .banner-card {
+    background: #141b30; border: 1px solid var(--border); border-radius: 18px;
+    padding: 26px 30px; text-align: center; min-width: 240px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.5);
+  }
+  #bannerText { font-size: 1.6rem; font-weight: 800; margin: 0 0 20px; }
+  .banner-btns { display: flex; gap: 10px; justify-content: center; }
+  .btn {
+    padding: 12px 24px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--border);
+    transition: transform .08s ease, filter .15s ease;
+  }
+  .btn.primary { background: var(--accent); border-color: transparent; color: #0b1020; font-weight: 800; }
+  .btn:hover { filter: brightness(1.1); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Tic-tac-toe</h1>
+    <button id="muteBtn" aria-label="Mute" aria-pressed="false">🔊</button>
+  </header>
+
+  <section id="menuScreen">
+    <div class="menu-card">
+      <h2>Mode</h2>
+      <div class="mode-row">
+        <button id="modeVsCpu" class="mode-btn selected">Vs computer</button>
+        <button id="modeTwoP" class="mode-btn">Two players</button>
+      </div>
+      <h2>Scoring</h2>
+      <div class="scoring-row">
+        <button class="chip" data-scoring="endless">Endless</button>
+        <button class="chip selected" data-scoring="firstTo5">First to 5</button>
+        <button class="chip" data-scoring="single">Single</button>
+      </div>
+      <button id="playBtn" class="play-btn">Play</button>
+      <p class="hint">Tap a cell, or use arrow keys + Enter. Keys 1–9 place directly.<br>Esc for menu · M to mute.</p>
+    </div>
+  </section>
+
+  <section id="playScreen" hidden>
+    <div id="scoreboard">
+      <span class="tally" id="tallyX">X <b>0</b></span>
+      <span class="dash">—</span>
+      <span class="tally" id="tallyO"><b>0</b> O</span>
+      <span id="scoringLabel">First to 5</span>
+    </div>
+    <div id="turnIndicator" aria-live="polite">
+      <span id="turnMark" class="turn-x">X</span><span id="turnText">X's turn</span>
+    </div>
+    <div id="boardWrap">
+      <div id="board" role="grid" aria-label="Tic-tac-toe board"></div>
+      <svg id="winLine" aria-hidden="true"><line id="winLineEl" x1="0" y1="0" x2="0" y2="0"></line></svg>
+      <canvas id="fxCanvas" aria-hidden="true"></canvas>
+    </div>
+    <p class="play-hint">Esc menu · M mute</p>
+  </section>
+
+  <div id="roundBanner" class="banner" hidden>
+    <div class="banner-card">
+      <p id="bannerText">X wins!</p>
+      <div class="banner-btns">
+        <button id="againBtn" class="btn primary">Again</button>
+        <button id="menuBtn" class="btn">Menu</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ================= Pure game logic (DOM-free, unit-tested) ================= */
+
+const LINES = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8],   // rows
+  [0, 3, 6], [1, 4, 7], [2, 5, 8],   // columns
+  [0, 4, 8], [2, 4, 6]               // diagonals
+];
+
+const SCORING = { ENDLESS: 'endless', FIRST_TO_5: 'firstTo5', SINGLE: 'single' };
+const FIRST_TO_WIN = 5;
+
+function otherMark(mark) { return mark === 'X' ? 'O' : 'X'; }
+function nextFirstMark(mark) { return otherMark(mark); }
+
+/** Returns { winner: 'X'|'O'|'draw', line: [a,b,c]|null } or null if the round is still live. */
+function getWinner(board) {
+  for (const line of LINES) {
+    const [a, b, c] = line;
+    if (board[a] !== null && board[a] === board[b] && board[a] === board[c]) {
+      return { winner: board[a], line: line.slice() };
+    }
+  }
+  if (board.every(cell => cell !== null)) return { winner: 'draw', line: null };
+  return null;
+}
+
+/* Perfect minimax, memoized over the 9-cell tree. Score is from aiMark's perspective. */
+const minimaxMemo = new Map();
+
+function minimax(board, turn, aiMark) {
+  const key = aiMark + board.map(c => (c === null ? '.' : c)).join('') + turn;
+  if (minimaxMemo.has(key)) return minimaxMemo.get(key);
+
+  const result = getWinner(board);
+  let score;
+  if (result) {
+    score = result.winner === 'draw' ? 0 : (result.winner === aiMark ? 1 : -1);
+  } else {
+    const next = otherMark(turn);
+    const scores = [];
+    for (let i = 0; i < 9; i++) {
+      if (board[i] === null) {
+        board[i] = turn;
+        scores.push(minimax(board, next, aiMark));
+        board[i] = null;
+      }
+    }
+    score = turn === aiMark ? Math.max(...scores) : Math.min(...scores);
+  }
+  minimaxMemo.set(key, score);
+  return score;
+}
+
+/** Best cell index for aiMark, or -1 if the board is full. Works as X (first) or O (second). */
+function bestMove(board, aiMark) {
+  const foe = otherMark(aiMark);
+  let bestScore = -Infinity;
+  let bestIdx = -1;
+  for (let i = 0; i < 9; i++) {
+    if (board[i] === null) {
+      board[i] = aiMark;
+      const s = minimax(board, foe, aiMark);
+      board[i] = null;
+      if (s > bestScore) { bestScore = s; bestIdx = i; }
+    }
+  }
+  return bestIdx;
+}
+
+function shouldAiMove(mode, turn, aiMark) {
+  return mode === 'cpu' && turn === aiMark;
+}
+
+function createMatch(scoring) {
+  return { scoring, x: 0, o: 0, draws: 0, round: 0 };
+}
+
+/** Tallies a finished round. Returns 'matchEnd' only for First-to-5 at the threshold. */
+function applyRoundResult(match, winner) {
+  match.round++;
+  if (winner === 'X') match.x++;
+  else if (winner === 'O') match.o++;
+  else match.draws++;
+  if (match.scoring === SCORING.FIRST_TO_5 && (match.x >= FIRST_TO_WIN || match.o >= FIRST_TO_WIN)) {
+    return 'matchEnd';
+  }
+  return 'continue';
+}
+
+const TTT_API = {
+  LINES, SCORING, FIRST_TO_WIN,
+  otherMark, nextFirstMark, getWinner, minimax, bestMove, shouldAiMove,
+  createMatch, applyRoundResult
+};
+if (typeof module !== 'undefined' && module.exports) { module.exports = TTT_API; }
+if (typeof globalThis !== 'undefined') { globalThis.__TTT__ = TTT_API; }
+
+/* ================= UI + audio (browser only) ================= */
+
+(function () {
+  if (typeof document === 'undefined') return;
+
+  const $ = (id) => document.getElementById(id);
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const menuScreen = $('menuScreen'), playScreen = $('playScreen');
+  const boardEl = $('board'), boardWrap = $('boardWrap');
+  const winLineEl = $('winLineEl');
+  const turnMarkEl = $('turnMark'), turnTextEl = $('turnText'), turnIndicator = $('turnIndicator');
+  const tallyXEl = $('tallyX'), tallyOEl = $('tallyO');
+  const scoringLabelEl = $('scoringLabel'), scoreboardEl = $('scoreboard');
+  const banner = $('roundBanner'), bannerText = $('bannerText');
+  const muteBtn = $('muteBtn');
+  const fxCanvas = $('fxCanvas');
+
+  const state = {
+    screen: 'menu',            // 'menu' | 'play' | 'roundEnd'
+    mode: 'cpu',               // 'cpu' | 'two'
+    scoring: SCORING.FIRST_TO_5,
+    match: createMatch(SCORING.FIRST_TO_5),
+    board: Array(9).fill(null),
+    turn: 'X',
+    firstMark: 'X',
+    humanMark: 'X',
+    aiMark: 'O',
+    aiTimer: null,
+    roundToken: 0,             // invalidates pending AI moves / banner timers
+    lastOutcome: 'continue'
+  };
+
+  const cellButtons = [];
+  let focusIndex = 4;
+
+  /* ---------------- Audio engine ----------------
+     Chain: busses (sfx / ambient) -> master (headroom) -> limiter -> destination.
+     All sounds are synthesized; nothing is fetched. */
+  const AudioEngine = (() => {
+    let ctx = null, master, sfxBus, ambientBus;
+    let muted = false;
+    try { muted = localStorage.getItem('tictactoe.muted') === '1'; } catch (e) { /* private mode */ }
+
+    function ensure() {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return false;
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = muted ? 0 : 0.85; // headroom before the limiter
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -14;
+        limiter.knee.value = 20;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.24;
+        master.connect(limiter);
+        limiter.connect(ctx.destination);
+        sfxBus = ctx.createGain(); sfxBus.gain.value = 1; sfxBus.connect(master);
+        ambientBus = ctx.createGain(); ambientBus.gain.value = 0.9; ambientBus.connect(master);
+        startAmbient();
+      }
+      if (ctx.state === 'suspended') ctx.resume();
+      return true;
+    }
+
+    /* Map a cell to a 3D position so marks are heard where they land (HRTF). */
+    function cellPosition(index) {
+      const col = index % 3, row = Math.floor(index / 3);
+      return { x: (col - 1) * 1.4, y: (1 - row) * 1.4, z: 0.6 };
+    }
+
+    function blip(freq, opts) {
+      if (!ctx || muted) return;
+      const o = Object.assign({ index: 4, dur: 0.14, type: 'sine', gain: 0.22, when: 0 }, opts || {});
+      const t = ctx.currentTime + o.when;
+      const osc = ctx.createOscillator();
+      osc.type = o.type;
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(o.gain, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+      const panner = ctx.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'none';
+      const pos = cellPosition(o.index);
+      panner.positionX.value = pos.x;
+      panner.positionY.value = pos.y;
+      panner.positionZ.value = pos.z;
+      osc.connect(g); g.connect(panner); panner.connect(sfxBus);
+      osc.start(t); osc.stop(t + o.dur + 0.05);
+    }
+
+    const sfx = {
+      place(mark, index) {
+        if (mark === 'X') blip(196, { index, dur: 0.16, gain: 0.25 });
+        else blip(392, { index, dur: 0.16, gain: 0.22 });
+      },
+      win(line) {
+        const notes = [523.25, 659.25, 783.99];
+        line.forEach((idx, i) => blip(notes[i], { index: idx, when: i * 0.09, dur: 0.35, gain: 0.2 }));
+      },
+      draw() {
+        blip(392, { when: 0, dur: 0.3, gain: 0.12 });
+        blip(293.66, { when: 0.18, dur: 0.42, gain: 0.12 });
+      },
+      click() { blip(880, { dur: 0.05, gain: 0.1, type: 'triangle' }); },
+      matchEnd() {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) =>
+          blip(f, { when: i * 0.08, dur: 0.5, gain: 0.18 }));
+      }
+    };
+
+    /* Quiet generative ambient: slow pentatonic notes through a lowpass. */
+    const SCALE = [110, 130.81, 146.83, 164.81, 196, 220, 261.63];
+    function ambientNote() {
+      if (!ctx) return;
+      const t = ctx.currentTime;
+      const freq = SCALE[Math.floor(Math.random() * SCALE.length)];
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 700;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.035, t + 1.2);
+      g.gain.linearRampToValueAtTime(0, t + 4.5);
+      osc.connect(lp); lp.connect(g); g.connect(ambientBus);
+      osc.start(t); osc.stop(t + 4.6);
+    }
+    function startAmbient() {
+      ambientNote();
+      setInterval(() => { if (!document.hidden) ambientNote(); }, 4200);
+    }
+    function duck(on) {
+      if (!ctx) return;
+      ambientBus.gain.setTargetAtTime(on ? 0.25 : 0.9, ctx.currentTime, 0.4);
+    }
+
+    function setMuted(m) {
+      muted = m;
+      try { localStorage.setItem('tictactoe.muted', m ? '1' : '0'); } catch (e) { /* private mode */ }
+      if (ctx) master.gain.setTargetAtTime(m ? 0 : 0.85, ctx.currentTime, 0.05);
+    }
+    function isMuted() { return muted; }
+
+    return { ensure, sfx, setMuted, isMuted, duck };
+  })();
+
+  /* ---------------- Confetti ---------------- */
+  const confetti = (() => {
+    const ctx2d = fxCanvas.getContext('2d');
+    let particles = [], rafId = null;
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      fxCanvas.width = fxCanvas.clientWidth * dpr;
+      fxCanvas.height = fxCanvas.clientHeight * dpr;
+      ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    function burst(mark) {
+      if (reducedMotion) return;
+      resize();
+      const w = fxCanvas.clientWidth, h = fxCanvas.clientHeight;
+      const palette = mark === 'X'
+        ? ['#22d3ee', '#22d3ee', '#a5f3fc', '#facc15', '#ffffff']
+        : ['#f472b6', '#f472b6', '#fbcfe8', '#facc15', '#ffffff'];
+      for (let i = 0; i < 90; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: -20 - Math.random() * h * 0.4,
+          vx: (Math.random() - 0.5) * 1.6,
+          vy: 2 + Math.random() * 3.2,
+          w: 5 + Math.random() * 6,
+          h: 7 + Math.random() * 9,
+          rot: Math.random() * Math.PI,
+          vr: (Math.random() - 0.5) * 0.25,
+          color: palette[Math.floor(Math.random() * palette.length)]
+        });
+      }
+      if (rafId === null) tick();
+    }
+    function tick() {
+      const w = fxCanvas.clientWidth, h = fxCanvas.clientHeight;
+      ctx2d.clearRect(0, 0, w, h);
+      particles = particles.filter(p => p.y < h + 30);
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(p.y * 0.02) * 0.6;
+        p.y += p.vy;
+        p.rot += p.vr;
+        ctx2d.save();
+        ctx2d.translate(p.x, p.y);
+        ctx2d.rotate(p.rot);
+        ctx2d.fillStyle = p.color;
+        ctx2d.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx2d.restore();
+      }
+      rafId = particles.length ? requestAnimationFrame(tick) : null;
+    }
+    return { burst };
+  })();
+
+  /* ---------------- Board construction ---------------- */
+  function buildBoard() {
+    for (let i = 0; i < 9; i++) {
+      const btn = document.createElement('button');
+      btn.className = 'cell';
+      btn.dataset.index = i;
+      btn.setAttribute('role', 'gridcell');
+      btn.setAttribute('aria-label', 'Cell ' + (i + 1));
+      btn.innerHTML =
+        '<svg viewBox="0 0 100 100" aria-hidden="true">' +
+          '<path class="mark mark-x" pathLength="1" d="M28 28 L72 72 M72 28 L28 72"/>' +
+          '<path class="mark mark-o" pathLength="1" d="M50 26 A24 24 0 1 1 49.9 26"/>' +
+        '</svg>';
+      btn.addEventListener('click', () => { AudioEngine.ensure(); placeMark(i); });
+      btn.addEventListener('focus', () => { focusIndex = i; });
+      boardEl.appendChild(btn);
+      cellButtons.push(btn);
+    }
+  }
+
+  function renderMark(index, mark) {
+    const cell = cellButtons[index];
+    cell.dataset.mark = mark;
+    const svg = cell.querySelector('svg');
+    svg.classList.remove('pop'); void svg.offsetWidth; svg.classList.add('pop');
+  }
+
+  function clearBoard() {
+    for (const cell of cellButtons) {
+      cell.classList.add('resetting');
+      cell.dataset.mark = '';
+      cell.classList.remove('win-cell');
+    }
+    boardEl.classList.remove('won');
+    winLineEl.style.opacity = '0';
+    void boardEl.offsetWidth;
+    for (const cell of cellButtons) cell.classList.remove('resetting');
+  }
+
+  function drawWinLine(line, winner) {
+    const wrap = boardWrap.getBoundingClientRect();
+    const centers = line.map(i => {
+      const r = cellButtons[i].getBoundingClientRect();
+      return { x: r.left - wrap.left + r.width / 2, y: r.top - wrap.top + r.height / 2 };
+    });
+    const a = centers[0], b = centers[2];
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ext = 18;
+    const x1 = a.x - (dx / len) * ext, y1 = a.y - (dy / len) * ext;
+    const x2 = b.x + (dx / len) * ext, y2 = b.y + (dy / len) * ext;
+    const svg = $('winLine');
+    svg.setAttribute('viewBox', '0 0 ' + wrap.width + ' ' + wrap.height);
+    winLineEl.setAttribute('x1', x1); winLineEl.setAttribute('y1', y1);
+    winLineEl.setAttribute('x2', x2); winLineEl.setAttribute('y2', y2);
+    const total = Math.hypot(x2 - x1, y2 - y1);
+    winLineEl.style.stroke = winner === 'X' ? '#22d3ee' : '#f472b6';
+    winLineEl.style.strokeDasharray = String(total);
+    winLineEl.style.strokeDashoffset = String(total);
+    winLineEl.style.opacity = '1';
+    void winLineEl.getBoundingClientRect(); // reflow so the sweep animates
+    winLineEl.style.strokeDashoffset = '0';
+  }
+
+  /* ---------------- Scoreboard / turn UI ---------------- */
+  function popEl(el) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+
+  function updateScoreboard(changed) {
+    tallyXEl.querySelector('b').textContent = state.match.x;
+    tallyOEl.querySelector('b').textContent = state.match.o;
+    if (state.scoring === SCORING.SINGLE) {
+      scoreboardEl.classList.add('single');
+      scoringLabelEl.textContent = 'Round ' + state.match.round;
+    } else {
+      scoreboardEl.classList.remove('single');
+      scoringLabelEl.textContent = state.scoring === SCORING.FIRST_TO_5 ? 'First to 5' : 'Endless';
+    }
+    if (changed === 'X') popEl(tallyXEl);
+    if (changed === 'O') popEl(tallyOEl);
+  }
+
+  function updateTurnUI() {
+    const t = state.turn;
+    turnMarkEl.textContent = t;
+    turnMarkEl.className = t === 'X' ? 'turn-x' : 'turn-o';
+    turnTextEl.textContent = t + "'s turn";
+    turnIndicator.classList.toggle('thinking', shouldAiMove(state.mode, t, state.aiMark));
+  }
+
+  /* ---------------- Flow ---------------- */
+  function showScreen(name) {
+    menuScreen.hidden = name !== 'menu';
+    playScreen.hidden = name !== 'play';
+  }
+
+  function showBanner(text) {
+    bannerText.textContent = text;
+    banner.hidden = false;
+    $('againBtn').focus();
+  }
+  function hideBanner() { banner.hidden = true; }
+
+  function startMatch() {
+    state.match = createMatch(state.scoring);
+    state.firstMark = Math.random() < 0.5 ? 'X' : 'O'; // random first round
+    startRound();
+  }
+
+  function startRound() {
+    state.roundToken++;
+    clearTimeout(state.aiTimer);
+    state.board = Array(9).fill(null);
+    state.turn = state.firstMark;
+    state.screen = 'play';
+    clearBoard();
+    hideBanner();
+    updateScoreboard(null);
+    updateTurnUI();
+    AudioEngine.duck(false);
+    showScreen('play');
+    focusIndex = 4;
+    cellButtons[4].focus();
+    maybeAiMove();
+  }
+
+  function placeMark(index) {
+    if (state.screen !== 'play') return;
+    if (state.board[index] !== null) return;
+    if (state.mode === 'cpu' && state.turn !== state.humanMark) return;
+    state.board[index] = state.turn;
+    focusIndex = index;
+    renderMark(index, state.turn);
+    AudioEngine.sfx.place(state.turn, index);
+    const result = getWinner(state.board);
+    if (result) { endRound(result); return; }
+    state.turn = otherMark(state.turn);
+    updateTurnUI();
+    maybeAiMove();
+  }
+
+  function maybeAiMove() {
+    if (!shouldAiMove(state.mode, state.turn, state.aiMark) || state.screen !== 'play') return;
+    const token = ++state.roundToken;
+    const delay = 300 + Math.random() * 300; // reads as thinking, not instant
+    state.aiTimer = setTimeout(() => {
+      if (token !== state.roundToken || state.screen !== 'play') return;
+      const idx = bestMove(state.board, state.aiMark);
+      if (idx >= 0) placeMark(idx);
+    }, delay);
+  }
+
+  function endRound(result) {
+    state.screen = 'roundEnd';
+    const outcome = applyRoundResult(state.match, result.winner);
+    state.lastOutcome = outcome;
+    updateScoreboard(result.winner === 'draw' ? null : result.winner);
+    AudioEngine.duck(true);
+
+    let text;
+    if (result.winner === 'draw') {
+      AudioEngine.sfx.draw();
+      text = 'Draw';
+    } else {
+      AudioEngine.sfx.win(result.line);
+      result.line.forEach(i => cellButtons[i].classList.add('win-cell'));
+      boardEl.classList.add('won');
+      drawWinLine(result.line, result.winner);
+      if (!reducedMotion) {
+        boardWrap.classList.remove('shake'); void boardWrap.offsetWidth; boardWrap.classList.add('shake');
+      }
+      confetti.burst(result.winner);
+      text = outcome === 'matchEnd'
+        ? result.winner + ' wins the match!'
+        : result.winner + ' wins!';
+      if (outcome === 'matchEnd') AudioEngine.sfx.matchEnd();
+    }
+
+    const token = state.roundToken;
+    setTimeout(() => {
+      if (state.screen === 'roundEnd' && token === state.roundToken) showBanner(text);
+    }, reducedMotion ? 150 : 1100);
+  }
+
+  function again() {
+    AudioEngine.ensure();
+    AudioEngine.sfx.click();
+    if (state.lastOutcome === 'matchEnd') state.match = createMatch(state.scoring);
+    state.firstMark = nextFirstMark(state.firstMark); // first move alternates
+    startRound();
+  }
+
+  function toMenu() {
+    state.roundToken++;
+    clearTimeout(state.aiTimer);
+    state.screen = 'menu';
+    hideBanner();
+    AudioEngine.duck(false);
+    showScreen('menu');
+  }
+
+  /* ---------------- Menu wiring ---------------- */
+  let selectedMode = 'cpu';
+  let selectedScoring = SCORING.FIRST_TO_5;
+
+  function syncMenu() {
+    $('modeVsCpu').classList.toggle('selected', selectedMode === 'cpu');
+    $('modeTwoP').classList.toggle('selected', selectedMode === 'two');
+    document.querySelectorAll('.chip').forEach(chip =>
+      chip.classList.toggle('selected', chip.dataset.scoring === selectedScoring));
+  }
+
+  $('modeVsCpu').addEventListener('click', () => {
+    selectedMode = 'cpu'; syncMenu(); AudioEngine.ensure(); AudioEngine.sfx.click();
+  });
+  $('modeTwoP').addEventListener('click', () => {
+    selectedMode = 'two'; syncMenu(); AudioEngine.ensure(); AudioEngine.sfx.click();
+  });
+  document.querySelectorAll('.chip').forEach(chip => chip.addEventListener('click', () => {
+    selectedScoring = chip.dataset.scoring; syncMenu(); AudioEngine.ensure(); AudioEngine.sfx.click();
+  }));
+  $('playBtn').addEventListener('click', () => {
+    AudioEngine.ensure(); AudioEngine.sfx.click();
+    state.mode = selectedMode;
+    state.scoring = selectedScoring;
+    startMatch();
+  });
+  $('againBtn').addEventListener('click', again);
+  $('menuBtn').addEventListener('click', () => { AudioEngine.sfx.click(); toMenu(); });
+
+  /* ---------------- Mute ---------------- */
+  function syncMuteBtn() {
+    const m = AudioEngine.isMuted();
+    muteBtn.textContent = m ? '🔇' : '🔊';
+    muteBtn.setAttribute('aria-pressed', String(m));
+    muteBtn.setAttribute('aria-label', m ? 'Unmute' : 'Mute');
+  }
+  function toggleMute() {
+    AudioEngine.ensure();
+    AudioEngine.setMuted(!AudioEngine.isMuted());
+    syncMuteBtn();
+  }
+  muteBtn.addEventListener('click', toggleMute);
+
+  /* Audio starts on first gesture. */
+  const unlock = () => { AudioEngine.ensure(); };
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
+
+  /* ---------------- Keyboard ---------------- */
+  function moveFocus(key) {
+    const row = Math.floor(focusIndex / 3), col = focusIndex % 3;
+    let r = row, c = col;
+    if (key === 'ArrowLeft') c = Math.max(0, col - 1);
+    if (key === 'ArrowRight') c = Math.min(2, col + 1);
+    if (key === 'ArrowUp') r = Math.max(0, row - 1);
+    if (key === 'ArrowDown') r = Math.min(2, row + 1);
+    focusIndex = r * 3 + c;
+    cellButtons[focusIndex].focus();
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'm' || e.key === 'M') { toggleMute(); return; }
+    if (state.screen === 'play') {
+      if (e.key === 'Escape') { toMenu(); return; }
+      if (e.key >= '1' && e.key <= '9') {
+        const n = Number(e.key) - 1;
+        cellButtons[n].focus();
+        placeMark(n);
+        return;
+      }
+      if (e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        moveFocus(e.key);
+      }
+    } else if (state.screen === 'roundEnd') {
+      if (e.key === 'Escape') toMenu();
+      else if (e.key === 'Enter') again();
+    }
+  });
+
+  /* ---------------- Init ---------------- */
+  buildBoard();
+  syncMenu();
+  syncMuteBtn();
+  showScreen('menu');
+})();
+</script>
+</body>
+</html>
