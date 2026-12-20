@@ -144,6 +144,44 @@ canvas {
   display: block;
 }
 
+/* ---------- Virtual joystick (touch devices only) ---------- */
+
+.joystick {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  width: 118px;
+  height: 118px;
+  z-index: 1;
+  border-radius: 50%;
+  background: rgba(226, 232, 240, 0.06);
+  border: 1.5px solid rgba(226, 232, 240, 0.22);
+  display: none;
+  touch-action: none;
+  user-select: none;
+}
+
+.joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 50px;
+  height: 50px;
+  margin: -25px 0 0 -25px;
+  border-radius: 50%;
+  background: rgba(226, 232, 240, 0.28);
+  border: 1.5px solid rgba(226, 232, 240, 0.45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.35);
+}
+
+.joystick.active .joy-knob { transition: none; }
+
+@media (pointer: coarse) {
+  .joystick { display: block; }
+}
+
 /* ---------- Overlay ---------- */
 
 .overlay {
@@ -305,6 +343,9 @@ button:focus-visible {
 
   <div class="board-wrap" id="boardWrap">
     <canvas id="board" aria-label="Snake board"></canvas>
+    <div class="joystick" id="joystick" aria-hidden="true">
+      <div class="joy-knob" id="joyKnob"></div>
+    </div>
     <div class="overlay" id="overlay">
       <div class="panel">
         <h1 id="ovTitle">Snake</h1>
@@ -1292,6 +1333,56 @@ const Sfx = (() => {
   }, { passive: true });
 
   canvas.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
+
+  // Virtual joystick — CSS shows it only on touch devices (pointer: coarse).
+  const joystick = document.getElementById('joystick');
+  const joyKnob = document.getElementById('joyKnob');
+  let joyTouch = null;
+
+  function joyMove(t) {
+    const r = joystick.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    let dx = t.clientX - cx;
+    let dy = t.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const max = r.width / 2 - 14;
+    if (dist > max && dist > 0) {
+      dx = (dx / dist) * max;
+      dy = (dy / dist) * max;
+    }
+    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    if (dist < 12 || state !== 'playing') return; // deadzone
+    if (Math.abs(dx) > Math.abs(dy)) queueDir({ x: dx > 0 ? 1 : -1, y: 0 });
+    else queueDir({ x: 0, y: dy > 0 ? 1 : -1 });
+  }
+
+  joystick.addEventListener('touchstart', (e) => {
+    Sfx.unlock();
+    const t = e.changedTouches[0];
+    joyTouch = t.identifier;
+    joystick.classList.add('active');
+    joyMove(t);
+  }, { passive: true });
+
+  joystick.addEventListener('touchmove', (e) => {
+    if (joyTouch === null) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouch) joyMove(t);
+    }
+  }, { passive: true });
+
+  function joyEnd(e) {
+    for (const t of e.changedTouches) {
+      if (t.identifier !== joyTouch) continue;
+      joyTouch = null;
+      joystick.classList.remove('active');
+      joyKnob.style.transform = 'translate(0px, 0px)';
+    }
+  }
+
+  joystick.addEventListener('touchend', joyEnd, { passive: true });
+  joystick.addEventListener('touchcancel', joyEnd, { passive: true });
 
   primaryBtn.addEventListener('click', () => {
     Sfx.unlock();

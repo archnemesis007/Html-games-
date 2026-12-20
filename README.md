@@ -18,6 +18,7 @@ One game per branch. Static files only, no build step. Serve the folder over any
 - Every event gets feedback: particles, screen shake, hit-stop, sound. Nothing happens silently.
 - Full state flow: title → play → pause → game over → restart. No dead ends.
 - Keyboard plus touch/mouse where the game allows. Inputs buffered so quick taps and key presses register.
+- Games with directional control get a translucent corner joystick on touch devices; desktops never see it. Swipes keep working alongside it.
 - Best score kept in `localStorage`.
 
 ### Audio
