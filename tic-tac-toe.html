@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f14">
+<title>Tic-tac-toe</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2310161d'/><path d='M7 7l7 7m0-7l-7 7M18 18l7 7m0-7l-7 7' stroke='%2334d399' stroke-width='3' stroke-linecap='round'/></svg>">
+<style>
+:root {
+  --bg: #0b0f14;
+  --panel: #10161d;
+  --line: #1f2937;
+  --text: #e2e8f0;
+  --dim: #94a3b8;
+  --accent: #22c55e;
+  --accent-2: #16a34a;
+  --x: #34d399;
+  --o: #fbbf24;
+  --amber: #f59e0b;
+}
+
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+body {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background:
+    radial-gradient(1100px 640px at 50% -12%, #13212c 0%, transparent 62%),
+    radial-gradient(820px 480px at 92% 112%, #0f1a13 0%, transparent 55%),
+    var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app {
+  width: min(94vw, max(270px, calc(100dvh - 140px)), 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+/* ---------- HUD ---------- */
+
+.hud { display: flex; align-items: center; gap: 9px; }
+
+.brand {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.tally { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+
+.tally span {
+  min-width: 46px;
+  padding: 5px 9px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.07);
+}
+
+.tally .t-x { color: var(--x); }
+.tally .t-o { color: var(--o); }
+.tally .t-d { color: var(--dim); min-width: 38px; }
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: rgba(148, 163, 184, 0.07);
+  color: var(--text);
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.icon-btn:hover { background: rgba(148, 163, 184, 0.15); }
+.icon-btn:active { transform: scale(0.93); }
+.icon-btn .ico-off { display: none; }
+.icon-btn.on .ico-on { display: none; }
+.icon-btn.on .ico-off { display: block; }
+
+/* ---------- Stage / board ---------- */
+
+.stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  box-shadow:
+    0 26px 64px -26px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.035);
+}
+
+.stage.shake { animation: shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97); }
+
+@keyframes shake {
+  10%, 90% { transform: translate(-2px, 1px); }
+  20%, 80% { transform: translate(4px, -2px); }
+  30%, 50%, 70% { transform: translate(-6px, 2px); }
+  40%, 60% { transform: translate(6px, -1px); }
+}
+
+.board {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+}
+
+.cell {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-right: 2px solid var(--line);
+  border-bottom: 2px solid var(--line);
+}
+
+.cell:nth-child(3n) { border-right: none; }
+.cell:nth-child(n+7) { border-bottom: none; }
+.cell:hover { background: rgba(148, 163, 184, 0.045); }
+.cell:active { background: rgba(148, 163, 184, 0.09); }
+.cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+
+.mark {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 64%;
+  height: 64%;
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.cell.x .mark { stroke: var(--x); }
+.cell.o .mark { stroke: var(--o); }
+
+.mark line, .mark circle {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 0.26s ease forwards;
+}
+
+.mark line:nth-child(2) { animation-delay: 0.13s; }
+
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+.mark { animation: pop 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.4); }
+
+@keyframes pop {
+  0% { transform: scale(0.6); opacity: 0.4; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.cell.dim .mark { opacity: 0.32; transition: opacity 0.3s; }
+
+.cell.miss { animation: miss 0.36s ease; }
+
+@keyframes miss {
+  25% { transform: translate(-4px, 2px) rotate(-1.5deg); }
+  50% { transform: translate(4px, -2px) rotate(1.5deg); }
+  75% { transform: translate(-3px, -1px); }
+}
+
+/* ---------- Coach rings ---------- */
+
+.ring {
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: pulse 1.1s ease-in-out infinite;
+}
+
+.ring.r-win { border: 3px solid var(--accent); box-shadow: 0 0 14px rgba(34, 197, 94, 0.55); }
+.ring.r-block { border: 3px solid var(--amber); box-shadow: 0 0 14px rgba(245, 158, 11, 0.55); }
+.ring.r-fork, .ring.r-best { border: 3px dashed rgba(52, 211, 153, 0.55); }
+
+@keyframes pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.94); opacity: 0.65; }
+}
+
+.tag-pill {
+  position: absolute;
+  top: 7%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: clamp(9px, 1.9vw, 12px);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.tag-pill.p-win { background: var(--accent); color: #052e16; }
+.tag-pill.p-block { background: var(--amber); color: #451a03; }
+.tag-pill.p-fork, .tag-pill.p-best { background: rgba(52, 211, 153, 0.2); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.45); }
+
+/* ---------- FX ---------- */
+
+#fx {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.win-line {
+  position: absolute;
+  z-index: 2;
+  height: 5px;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--x), var(--o));
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.6);
+  transform: rotate(var(--a, 0deg)) scaleX(1);
+  transform-origin: 0 50%;
+  pointer-events: none;
+}
+
+.win-line.sweep { animation: sweep 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) forwards; }
+
+@keyframes sweep {
+  from { transform: rotate(var(--a, 0deg)) scaleX(0); }
+  to { transform: rotate(var(--a, 0deg)) scaleX(1); }
+}
+
+.turn-badge {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 2;
+  min-width: 34px;
+  padding: 4px 8px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  border-radius: 9px;
+  background: rgba(4, 8, 13, 0.55);
+  border: 1px solid var(--line);
+  pointer-events: none;
+}
+
+.turn-badge.x { color: var(--x); }
+.turn-badge.o { color: var(--o); }
+
+/* ---------- Overlay / menu / end ---------- */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  background: rgba(4, 8, 13, 0.66);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  transition: opacity 0.22s ease;
+}
+
+.overlay.hidden { opacity: 0; pointer-events: none; }
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+  text-align: center;
+  max-width: 92%;
+  transition: transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+.overlay.hidden .panel { transform: scale(0.9) translateY(10px); }
+
+.panel h1 {
+  margin: 0;
+  font-size: clamp(28px, 7vw, 44px);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.panel h2 {
+  margin: 0;
+  font-size: clamp(26px, 6.5vw, 38px);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.chips-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.chips { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+.chip {
+  padding: 7px 14px;
+  font: 700 13px/1 inherit;
+  color: var(--dim);
+  background: rgba(148, 163, 184, 0.07);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+
+.chip:hover { background: rgba(148, 163, 184, 0.14); }
+
+.chip.on {
+  color: #052e16;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.btn {
+  min-width: 210px;
+  padding: 13px 26px;
+  font: 800 16px/1 inherit;
+  letter-spacing: 0.03em;
+  color: #052e16;
+  background: linear-gradient(180deg, #2ee06f, var(--accent-2));
+  border: none;
+  border-radius: 13px;
+  cursor: pointer;
+  box-shadow: 0 10px 26px -10px rgba(34, 197, 94, 0.6);
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translateY(1px) scale(0.98); }
+
+.btn.ghost {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+.btn.ghost:hover { background: rgba(148, 163, 184, 0.17); }
+
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.end-stats {
+  display: flex;
+  gap: 14px;
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--dim);
+}
+
+.end-stats .cx { color: var(--x); }
+.end-stats .co { color: var(--o); }
+
+.end-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.end-actions .btn { min-width: 130px; }
+
+.tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #052e16;
+  background: var(--accent);
+  padding: 4px 11px;
+  border-radius: 999px;
+}
+
+.tag.miss-tag { background: var(--amber); color: #451a03; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hud">
+    <span class="brand">Tic-tac-toe</span>
+    <div class="tally" id="tally">
+      <span class="t-x">X <b id="tX">0</b></span>
+      <span class="t-d"><b id="tD">0</b></span>
+      <span class="t-o">O <b id="tO">0</b></span>
+    </div>
+    <button class="icon-btn" id="muteBtn" aria-label="Mute" title="Mute">
+      <svg class="ico ico-on" width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.5 6v4h2.4L8.6 13V3L4.9 6H2.5z" fill="currentColor" stroke="none"/>
+        <path d="M11 5.6a3.4 3.4 0 0 1 0 4.8"/>
+        <path d="M12.9 3.7a6 6 0 0 1 0 8.6"/>
+      </svg>
+      <svg class="ico ico-off" width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <path d="M2.5 6v4h2.4L8.6 13V3L4.9 6H2.5z" fill="currentColor" stroke="none"/>
+        <path d="M11 6l4 4M15 6l-4 4"/>
+      </svg>
+    </button>
+  </header>
+
+  <div class="stage" id="stage">
+    <div class="board" id="board">
+      <button class="cell" id="cell0" aria-label="Cell 1"><svg class="mark" id="mx0" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo0" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring0" hidden></div><div class="tag-pill" id="tag0" hidden></div></button>
+      <button class="cell" id="cell1" aria-label="Cell 2"><svg class="mark" id="mx1" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo1" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring1" hidden></div><div class="tag-pill" id="tag1" hidden></div></button>
+      <button class="cell" id="cell2" aria-label="Cell 3"><svg class="mark" id="mx2" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo2" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring2" hidden></div><div class="tag-pill" id="tag2" hidden></div></button>
+      <button class="cell" id="cell3" aria-label="Cell 4"><svg class="mark" id="mx3" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo3" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring3" hidden></div><div class="tag-pill" id="tag3" hidden></div></button>
+      <button class="cell" id="cell4" aria-label="Cell 5"><svg class="mark" id="mx4" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo4" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring4" hidden></div><div class="tag-pill" id="tag4" hidden></div></button>
+      <button class="cell" id="cell5" aria-label="Cell 6"><svg class="mark" id="mx5" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo5" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring5" hidden></div><div class="tag-pill" id="tag5" hidden></div></button>
+      <button class="cell" id="cell6" aria-label="Cell 7"><svg class="mark" id="mx6" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo6" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring6" hidden></div><div class="tag-pill" id="tag6" hidden></div></button>
+      <button class="cell" id="cell7" aria-label="Cell 8"><svg class="mark" id="mx7" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo7" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring7" hidden></div><div class="tag-pill" id="tag7" hidden></div></button>
+      <button class="cell" id="cell8" aria-label="Cell 9"><svg class="mark" id="mx8" viewBox="0 0 100 100" aria-hidden="true" hidden><line x1="22" y1="22" x2="78" y2="78" pathLength="1"/><line x1="78" y1="22" x2="22" y2="78" pathLength="1"/></svg><svg class="mark" id="mo8" viewBox="0 0 100 100" aria-hidden="true" hidden><circle cx="50" cy="50" r="30" pathLength="1"/></svg><div class="ring" id="ring8" hidden></div><div class="tag-pill" id="tag8" hidden></div></button>
+    </div>
+    <canvas id="fx"></canvas>
+    <div class="win-line" id="winLine" hidden></div>
+    <div class="turn-badge" id="turnBadge" hidden>X</div>
+
+    <div class="overlay" id="overlay">
+      <div class="panel">
+        <div id="menuPanel">
+          <h1>Tic-tac-toe</h1>
+          <div class="chips-label">Scoring</div>
+          <div class="chips">
+            <button class="chip on" id="scoreTally">Endless</button>
+            <button class="chip" id="scoreFirst5">First to 5</button>
+            <button class="chip" id="scoreSingle">Single</button>
+          </div>
+          <div class="chips-label">Mode</div>
+          <div class="chips">
+            <button class="btn" id="modeAi">Vs computer</button>
+          </div>
+          <div class="chips">
+            <button class="btn ghost" id="modePvp">Two players</button>
+            <button class="btn ghost" id="modeLearn">Learn</button>
+          </div>
+        </div>
+
+        <div id="endPanel" hidden>
+          <h2 id="endTitle">X wins</h2>
+          <div class="end-stats" id="endStats" hidden>
+            <span class="cx" id="endX">X 0</span>
+            <span id="endD">0</span>
+            <span class="co" id="endO">O 0</span>
+          </div>
+          <span class="tag" id="endTag" hidden>Clean</span>
+          <div class="end-actions">
+            <button class="btn" id="againBtn">Again</button>
+            <button class="btn ghost" id="menuBtn">Menu</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+(() => {
+  const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const LINES = [
+    [0, 1, 2], [3, 4, 5], [6, 7, 8],
+    [0, 3, 6], [1, 4, 7], [2, 5, 8],
+    [0, 4, 8], [2, 4, 6]
+  ];
+  const TALLY_KEY = 'tictactoe.tally';
+  const STREAK_KEY = 'tictactoe.streak';
+  const MUTE_KEY = 'tictactoe.muted';
+
+  const stage = document.getElementById('stage');
+  const fx = document.getElementById('fx');
+  const fxc = fx.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const menuPanel = document.getElementById('menuPanel');
+  const endPanel = document.getElementById('endPanel');
+  const endTitle = document.getElementById('endTitle');
+  const endStats = document.getElementById('endStats');
+  const endX = document.getElementById('endX');
+  const endD = document.getElementById('endD');
+  const endO = document.getElementById('endO');
+  const endTag = document.getElementById('endTag');
+  const againBtn = document.getElementById('againBtn');
+  const menuBtn = document.getElementById('menuBtn');
+  const muteBtn = document.getElementById('muteBtn');
+  const tallyEl = document.getElementById('tally');
+  const tX = document.getElementById('tX');
+  const tD = document.getElementById('tD');
+  const tO = document.getElementById('tO');
+  const turnBadge = document.getElementById('turnBadge');
+  const winLine = document.getElementById('winLine');
+
+  const cells = [], mx = [], mo = [], ring = [], tag = [];
+  for (let i = 0; i < 9; i++) {
+    cells.push(document.getElementById('cell' + i));
+    mx.push(document.getElementById('mx' + i));
+    mo.push(document.getElementById('mo' + i));
+    ring.push(document.getElementById('ring' + i));
+    tag.push(document.getElementById('tag' + i));
+  }
+
+  const chips = {
+    tally: document.getElementById('scoreTally'),
+    first5: document.getElementById('scoreFirst5'),
+    single: document.getElementById('scoreSingle')
+  };
+  const modeBtns = {
+    ai: document.getElementById('modeAi'),
+    pvp: document.getElementById('modePvp'),
+    learn: document.getElementById('modeLearn')
+  };
+
+  // ---------- state ----------
+
+  let state = 'menu'; // menu | play | end
+  let mode = 'tally-removed'; // ai | pvp | learn — set on start
+  let scoring = 'tally'; // tally | first5 | single
+  let board = Array(9).fill(null);
+  let turn = 'X';
+  let nextXStarts = true;
+  let result = null;
+  let roundMisses = 0;
+  let matchEnd = false;
+  let tally = { x: 0, d: 0, o: 0 };
+  let streak = 0;
+  let aiTimer = null;
+  let coachTimer = null;
+
+  function loadJSON(key, fallback) {
+    try {
+      const v = JSON.parse(localStorage.getItem(key));
+      return v && typeof v === 'object' ? v : fallback;
+    } catch (e) { return fallback; }
+  }
+
+  function saveJSON(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {}
+  }
+
+  function loadNum(key) {
+    try {
+      const v = parseInt(localStorage.getItem(key), 10);
+      return Number.isFinite(v) ? v : 0;
+    } catch (e) { return 0; }
+  }
+
+  // ---------- audio ----------
+
+  const Sfx = (() => {
+    const MUSIC_LEVEL = 0.16;
+    const TEMPO = 104;
+    const STEP_DUR = (60 / TEMPO) / 2;
+    const ROOTS = [110, 87.31, 130.81, 98.0];
+    const PENTA = [440, 523.25, 587.33, 659.25, 783.99];
+
+    let ctx = null, master = null, sfxBus = null, musicBus = null;
+    let musicFilter = null, delaySend = null, noise = null;
+    let timer = null, step = 0, nextTime = 0;
+    let muted = false;
+    try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) {}
+
+    function init() {
+      if (ctx) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ctx = new AC();
+
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -8;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.14;
+      limiter.connect(ctx.destination);
+
+      master = ctx.createGain();
+      master.gain.value = muted ? 0 : 0.75;
+      master.connect(limiter);
+
+      sfxBus = ctx.createGain();
+      sfxBus.gain.value = 0.9;
+      sfxBus.connect(master);
+
+      musicFilter = ctx.createBiquadFilter();
+      musicFilter.type = 'lowpass';
+      musicFilter.frequency.value = 6000;
+      musicFilter.Q.value = 0.6;
+
+      musicBus = ctx.createGain();
+      musicBus.gain.value = 0;
+      musicFilter.connect(musicBus);
+      musicBus.connect(master);
+
+      const delay = ctx.createDelay(1.0);
+      delay.delayTime.value = STEP_DUR * 3;
+      const fb = ctx.createGain();
+      fb.gain.value = 0.32;
+      delay.connect(fb);
+      fb.connect(delay);
+      delay.connect(musicFilter);
+      delaySend = ctx.createGain();
+      delaySend.gain.value = 0.5;
+      delaySend.connect(delay);
+
+      const len = Math.floor(ctx.sampleRate * 0.7);
+      noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    }
+
+    function unlock() {
+      init();
+      if (ctx && ctx.state !== 'running') ctx.resume();
+    }
+
+    function env(gain, t, peak, dur) {
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(peak, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    }
+
+    function pannerAt(nx, ny) {
+      const p = ctx.createPanner();
+      p.panningModel = 'HRTF';
+      p.distanceModel = 'inverse';
+      p.refDistance = 1;
+      p.maxDistance = 12;
+      p.rolloffFactor = 0.6;
+      const x = (nx - 0.5) * 2.2;
+      const y = -(ny - 0.5) * 1.6;
+      const z = 0.5;
+      if (p.positionX) {
+        p.positionX.value = x;
+        p.positionY.value = y;
+        p.positionZ.value = z;
+      } else if (p.setPosition) {
+        p.setPosition(x, y, z);
+      }
+      return p;
+    }
+
+    function cellPan(i) {
+      return pannerAt(((i % 3) + 0.5) / 3, (((i / 3) | 0) + 0.5) / 3);
+    }
+
+    function tone(type, f0, f1, dur, peak, dest, when) {
+      const t = when;
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t);
+      if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.6);
+      const g = ctx.createGain();
+      env(g, t, peak, dur);
+      o.connect(g);
+      g.connect(dest);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+
+    function place(i, side) {
+      if (!ctx || muted) return;
+      const t = ctx.currentTime;
+      const pan = cellPan(i);
+      pan.connect(sfxBus);
+      if (side === 'X') tone('triangle', 340, 250, 0.14, 0.38, pan, t);
+      else tone('sine', 520, 660, 0.15, 0.34, pan, t);
+    }
+
+    function miss(i) {
+      if (!ctx || muted) return;
+      const t = ctx.currentTime;
+      const pan = cellPan(i);
+      pan.connect(sfxBus);
+      tone('sine', 160, 120, 0.12, 0.22, pan, t);
+    }
+
+    function win(line) {
+      if (!ctx || muted) return;
+      const t0 = ctx.currentTime;
+      line.forEach((cellIdx, k) => {
+        const pan = cellPan(cellIdx);
+        pan.connect(sfxBus);
+        tone('triangle', 523.25 * Math.pow(2, k / 4), 523.25 * Math.pow(2, k / 4), 0.2, 0.3, pan, t0 + k * 0.075);
+      });
+    }
+
+    function draw() {
+      if (!ctx || muted) return;
+      const t = ctx.currentTime;
+      tone('triangle', 494, 494, 0.16, 0.26, sfxBus, t);
+      tone('triangle', 392, 392, 0.22, 0.26, sfxBus, t + 0.13);
+    }
+
+    function fanfare() {
+      if (!ctx || muted) return;
+      const t0 = ctx.currentTime;
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, k) => {
+        tone('triangle', f, f, 0.18, 0.3, sfxBus, t0 + k * 0.09);
+      });
+    }
+
+    function click() {
+      if (!ctx || muted) return;
+      const t = ctx.currentTime;
+      tone('triangle', 760, 560, 0.07, 0.16, sfxBus, t);
+    }
+
+    function duck(level, ramp) {
+      if (!musicBus) return;
+      const t = ctx.currentTime;
+      musicBus.gain.cancelScheduledValues(t);
+      musicBus.gain.setValueAtTime(musicBus.gain.value, t);
+      musicBus.gain.linearRampToValueAtTime(level, t + ramp);
+    }
+
+    function musicStart() {
+      if (!ctx) return;
+      if (!timer) {
+        step = 0;
+        nextTime = ctx.currentTime + 0.1;
+        timer = setInterval(sched, 25);
+      }
+      duck(MUSIC_LEVEL, 0.8);
+    }
+
+    function musicPause(ramp) { duck(0, ramp || 0.3); }
+
+    function sched() {
+      if (!ctx) return;
+      while (nextTime < ctx.currentTime + 0.15) {
+        playStep(step, nextTime);
+        nextTime += STEP_DUR;
+        step++;
+      }
+    }
+
+    function playStep(s, t) {
+      if (s % 4 === 0) bass(ROOTS[Math.floor(s / 8) % ROOTS.length], t);
+      if (s % 2 === 1) {
+        if (Math.random() < 0.3) melody(PENTA[(Math.random() * PENTA.length) | 0], t);
+      } else if (s % 8 === 6 && Math.random() < 0.5) {
+        melody(PENTA[(Math.random() * PENTA.length) | 0], t);
+      }
+      if (s % 2 === 1) hat(t);
+    }
+
+    function bass(f, t) {
+      const o = ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 420;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.5, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+      o.connect(lp);
+      lp.connect(g);
+      g.connect(musicFilter);
+      o.start(t);
+      o.stop(t + 0.46);
+    }
+
+    function melody(f, t) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const o2 = ctx.createOscillator();
+      o2.type = 'triangle';
+      o2.frequency.value = f * 2.004;
+      const shimmer = ctx.createGain();
+      shimmer.gain.value = 0.25;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.16, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      o.connect(g);
+      o2.connect(shimmer);
+      shimmer.connect(g);
+      g.connect(musicFilter);
+      g.connect(delaySend);
+      o.start(t);
+      o.stop(t + 0.34);
+      o2.start(t);
+      o2.stop(t + 0.34);
+    }
+
+    function hat(t) {
+      const src = ctx.createBufferSource();
+      src.buffer = noise;
+      src.playbackRate.value = 1.6;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 7000;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.045, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(musicBus);
+      src.start(t, Math.random() * 0.4, 0.08);
+    }
+
+    function toggleMute() {
+      muted = !muted;
+      try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
+      if (master && ctx) {
+        const t = ctx.currentTime;
+        master.gain.cancelScheduledValues(t);
+        master.gain.setValueAtTime(master.gain.value, t);
+        master.gain.linearRampToValueAtTime(muted ? 0 : 0.75, t + 0.05);
+      }
+      return muted;
+    }
+
+    function isMuted() { return muted; }
+
+    return {
+      unlock, place, miss, win, draw, fanfare, click,
+      musicStart, musicPause, toggleMute, isMuted
+    };
+  })();
+
+  // ---------- rules / AI ----------
+
+  const searchMemo = new Map();
+
+  function winnerOf(b) {
+    for (const L of LINES) {
+      if (b[L[0]] && b[L[0]] === b[L[1]] && b[L[0]] === b[L[2]]) {
+        return { side: b[L[0]], line: L };
+      }
+    }
+    return null;
+  }
+
+  function search(b, t) {
+    const w = winnerOf(b);
+    if (w) return w.side === 'X' ? 10 : -10;
+    if (b[0] && b.every(v => v)) return 0;
+    const key = b.map(v => v || '.').join('') + t;
+    const cached = searchMemo.get(key);
+    if (cached !== undefined) return cached;
+    let best = t === 'X' ? -Infinity : Infinity;
+    const other = t === 'X' ? 'O' : 'X';
+    for (let i = 0; i < 9; i++) {
+      if (b[i]) continue;
+      b[i] = t;
+      const v = search(b, other);
+      b[i] = null;
+      if (t === 'X' ? v > best : v < best) best = v;
+    }
+    searchMemo.set(key, best);
+    return best;
+  }
+
+  function bestMoves(b, t) {
+    const other = t === 'X' ? 'O' : 'X';
+    let best = t === 'X' ? -Infinity : Infinity;
+    const out = [];
+    for (let i = 0; i < 9; i++) {
+      if (b[i]) continue;
+      b[i] = t;
+      const v = search(b, other);
+      b[i] = null;
+      if (t === 'X' ? v > best : v < best) {
+        best = v;
+        out.length = 0;
+        out.push(i);
+      } else if (v === best) {
+        out.push(i);
+      }
+    }
+    return out;
+  }
+
+  function classify(b, cell, t) {
+    const nb = b.slice();
+    nb[cell] = t;
+    if (winnerOf(nb)) return 'Win';
+    const o = t === 'X' ? 'O' : 'X';
+    const ob = b.slice();
+    ob[cell] = o;
+    if (winnerOf(ob)) return 'Block';
+    let threats = 0;
+    for (let i = 0; i < 9; i++) {
+      if (nb[i]) continue;
+      const t2 = nb.slice();
+      t2[i] = t;
+      if (winnerOf(t2)) threats++;
+    }
+    if (threats >= 2) return 'Fork';
+    return 'Best';
+  }
+
+  // ---------- fx ----------
+
+  let confetti = [];
+  let confRaf = null;
+  let fxSize = 0;
+
+  function resizeFx() {
+    const rect = fx.getBoundingClientRect();
+    if (!rect.width) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    fxSize = rect.width;
+    fx.width = Math.round(rect.width * dpr);
+    fx.height = Math.round(rect.height * dpr);
+    fxc.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fxc.clearRect(0, 0, fxSize, fxSize);
+  }
+
+  function spawnConfetti() {
+    if (RM) return;
+    const colors = ['#34d399', '#fbbf24', '#22c55e', '#f8fafc', '#f59e0b'];
+    for (let i = 0; i < 70; i++) {
+      confetti.push({
+        x: fxSize / 2 + (Math.random() - 0.5) * fxSize * 0.5,
+        y: fxSize * 0.42,
+        vx: (Math.random() - 0.5) * 0.55,
+        vy: -0.25 - Math.random() * 0.4,
+        rot: Math.random() * Math.PI,
+        vr: (Math.random() - 0.5) * 0.02,
+        w: 5 + Math.random() * 5,
+        h: 8 + Math.random() * 6,
+        color: colors[(Math.random() * colors.length) | 0],
+        life: 1300 + Math.random() * 700
+      });
+    }
+    if (!confRaf) confRaf = requestAnimationFrame(confFrame);
+  }
+
+  let confLast = 0;
+
+  function confFrame(now) {
+    const dt = Math.min(50, now - confLast);
+    confLast = now;
+    fxc.clearRect(0, 0, fxSize, fxSize);
+    const drag = Math.exp(-dt * 0.001);
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const p = confetti[i];
+      p.life -= dt;
+      if (p.life <= 0) { confetti.splice(i, 1); continue; }
+      p.vy += dt * 0.0007;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= drag;
+      p.rot += p.vr * dt;
+      fxc.save();
+      fxc.translate(p.x, p.y);
+      fxc.rotate(p.rot);
+      fxc.globalAlpha = Math.min(1, p.life / 400);
+      fxc.fillStyle = p.color;
+      fxc.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      fxc.restore();
+    }
+    fxc.globalAlpha = 1;
+    if (confetti.length) confRaf = requestAnimationFrame(confFrame);
+    else { confRaf = null; fxc.clearRect(0, 0, fxSize, fxSize); }
+  }
+
+  function shakeStage() {
+    if (RM) return;
+    stage.classList.remove('shake');
+    void stage.offsetWidth;
+    stage.classList.add('shake');
+    setTimeout(() => stage.classList.remove('shake'), 460);
+  }
+
+  function showLine(line) {
+    const a = { c: line[0] % 3, r: (line[0] / 3) | 0 };
+    const b2 = { c: line[2] % 3, r: (line[2] / 3) | 0 };
+    const dx = b2.c - a.c;
+    const dy = b2.r - a.r;
+    winLine.style.left = ((a.c + 0.5) / 3 * 100) + '%';
+    winLine.style.top = ((a.r + 0.5) / 3 * 100) + '%';
+    winLine.style.width = (Math.hypot(dx, dy) / 3 * 100) + '%';
+    winLine.style.setProperty('--a', (Math.atan2(dy, dx) * 180 / Math.PI) + 'deg');
+    winLine.hidden = false;
+    winLine.classList.remove('sweep');
+    void winLine.offsetWidth;
+    if (!RM) winLine.classList.add('sweep');
+  }
+
+  // ---------- coach ----------
+
+  function clearCoach() {
+    for (let i = 0; i < 9; i++) {
+      ring[i].hidden = true;
+      tag[i].hidden = true;
+    }
+  }
+
+  function renderCoach() {
+    clearCoach();
+    if (state !== 'play' || mode !== 'learn' || turn !== 'X') return;
+    const bests = bestMoves(board, 'X');
+    for (const i of bests) {
+      const reason = classify(board, i, 'X');
+      ring[i].hidden = false;
+      ring[i].className = 'ring r-' + reason.toLowerCase();
+      tag[i].hidden = false;
+      tag[i].className = 'tag-pill p-' + reason.toLowerCase();
+      tag[i].textContent = reason;
+    }
+  }
+
+  // ---------- ui helpers ----------
+
+  function updateTallyUI() {
+    tX.textContent = tally.x;
+    tD.textContent = tally.d;
+    tO.textContent = tally.o;
+    tallyEl.hidden = scoring === 'single';
+  }
+
+  function updateBadge() {
+    if (state !== 'play') { turnBadge.hidden = true; return; }
+    turnBadge.hidden = false;
+    turnBadge.textContent = turn;
+    turnBadge.className = 'turn-badge ' + turn.toLowerCase();
+  }
+
+  function setOverlay(show) {
+    overlay.classList.toggle('hidden', !show);
+    overlay.inert = !show; // blocks Tab/AT when faded out
+  }
+
+  function clearTimer() {
+    if (aiTimer) { clearTimeout(aiTimer); aiTimer = null; }
+    if (coachTimer) { clearTimeout(coachTimer); coachTimer = null; }
+  }
+
+  // ---------- flow ----------
+
+  function startRound() {
+    clearTimer();
+    board = Array(9).fill(null);
+    result = null;
+    roundMisses = 0;
+    matchEnd = false;
+    for (let i = 0; i < 9; i++) {
+      mx[i].hidden = true;
+      mo[i].hidden = true;
+      ring[i].hidden = true;
+      tag[i].hidden = true;
+      cells[i].classList.remove('x', 'o', 'dim', 'miss');
+    }
+    winLine.hidden = true;
+    winLine.classList.remove('sweep');
+    confetti = [];
+    turn = nextXStarts ? 'X' : 'O';
+    nextXStarts = !nextXStarts;
+    state = 'play';
+    menuPanel.hidden = true;
+    endPanel.hidden = true;
+    setOverlay(false);
+    updateBadge();
+    renderCoach();
+    if (turn === 'O' && mode !== 'pvp') scheduleAI();
+  }
+
+  function scheduleAI() {
+    if (aiTimer) clearTimeout(aiTimer);
+    const delay = 300 + Math.random() * 300;
+    aiTimer = setTimeout(() => {
+      aiTimer = null;
+      if (state === 'play' && turn === 'O' && mode !== 'pvp') {
+        const moves = bestMoves(board, 'O');
+        if (moves.length) place(moves[0], true);
+      }
+    }, delay);
+  }
+
+  function endRound(res) {
+    state = 'end';
+    result = res;
+    clearTimer();
+    clearCoach();
+    turnBadge.hidden = true;
+
+    if (scoring !== 'single') {
+      if (res.side === 'draw') tally.d++;
+      else tally[res.side.toLowerCase()]++;
+      saveJSON(TALLY_KEY, tally);
+      updateTallyUI();
+    }
+
+    if (mode === 'learn') {
+      streak = roundMisses === 0 ? streak + 1 : 0;
+      try { localStorage.setItem(STREAK_KEY, String(streak)); } catch (e) {}
+    }
+
+    const isDraw = res.side === 'draw';
+    if (!isDraw) {
+      showLine(res.line);
+      for (let i = 0; i < 9; i++) {
+        if (!res.line.includes(i)) cells[i].classList.add('dim');
+      }
+      shakeStage();
+      spawnConfetti();
+      Sfx.win(res.line);
+    } else {
+      Sfx.draw();
+    }
+    Sfx.musicPause(0.4);
+
+    const matchOver = scoring === 'first5' && !isDraw && tally[res.side.toLowerCase()] >= 5;
+    matchEnd = matchOver;
+
+    endTitle.textContent = isDraw ? 'Draw' : res.side + ' wins';
+    endStats.hidden = scoring === 'single';
+    endX.textContent = 'X ' + tally.x;
+    endD.textContent = tally.d;
+    endO.textContent = 'O ' + tally.o;
+
+    if (mode === 'learn') {
+      endTag.hidden = false;
+      if (roundMisses === 0) {
+        endTag.className = 'tag';
+        endTag.textContent = 'Clean \u00d7' + streak;
+      } else {
+        endTag.className = 'tag miss-tag';
+        endTag.textContent = 'Miss: ' + roundMisses;
+      }
+    } else {
+      endTag.hidden = true;
+    }
+
+    againBtn.textContent = matchOver ? 'Reset' : 'Again';
+    menuPanel.hidden = true;
+    endPanel.hidden = false;
+    setOverlay(true);
+
+    if (matchOver) Sfx.fanfare();
+  }
+
+  function place(i, byAI) {
+    if (state !== 'play' || board[i]) return;
+    if (!byAI && mode !== 'pvp' && turn === 'O') return;
+
+    let missed = false;
+    if (!byAI && mode === 'learn' && turn === 'X') {
+      const bests = bestMoves(board, 'X');
+      if (!bests.includes(i)) {
+        missed = true;
+        roundMisses++;
+        cells[i].classList.add('miss');
+        setTimeout(() => cells[i].classList.remove('miss'), 420);
+        Sfx.miss(i);
+      }
+    }
+
+    board[i] = turn;
+    if (turn === 'X') {
+      mx[i].hidden = false;
+      cells[i].classList.add('x');
+    } else {
+      mo[i].hidden = false;
+      cells[i].classList.add('o');
+    }
+    Sfx.place(i, turn);
+
+    if (missed) {
+      // keep the correct rings glowing a beat longer
+      if (coachTimer) clearTimeout(coachTimer);
+      coachTimer = setTimeout(() => { coachTimer = null; renderCoach(); }, 900);
+    } else if (!coachTimer) {
+      clearCoach();
+    }
+
+    const w = winnerOf(board);
+    if (w) { endRound(w); return; }
+    if (board.every(v => v)) { endRound({ side: 'draw' }); return; }
+
+    turn = turn === 'X' ? 'O' : 'X';
+    updateBadge();
+    renderCoach();
+    if (turn === 'O' && mode !== 'pvp') scheduleAI();
+  }
+
+  function startMode(m) {
+    Sfx.unlock();
+    Sfx.click();
+    mode = m;
+    tally = { x: 0, d: 0, o: 0 };
+    saveJSON(TALLY_KEY, tally);
+    updateTallyUI();
+    nextXStarts = Math.random() < 0.5;
+    Sfx.musicStart();
+    startRound();
+  }
+
+  function again() {
+    Sfx.unlock();
+    Sfx.click();
+    if (matchEnd) {
+      tally = { x: 0, d: 0, o: 0 };
+      saveJSON(TALLY_KEY, tally);
+      updateTallyUI();
+      nextXStarts = Math.random() < 0.5;
+      matchEnd = false;
+    }
+    Sfx.musicStart();
+    startRound();
+  }
+
+  function goMenu() {
+    if (state === 'menu') return;
+    Sfx.unlock();
+    Sfx.click();
+    clearTimer();
+    clearCoach();
+    state = 'menu';
+    turnBadge.hidden = true;
+    menuPanel.hidden = false;
+    endPanel.hidden = true;
+    setOverlay(true);
+    Sfx.musicStart();
+  }
+
+  function setScoring(s) {
+    scoring = s;
+    for (const k in chips) chips[k].classList.toggle('on', k === s);
+    tally = { x: 0, d: 0, o: 0 };
+    saveJSON(TALLY_KEY, tally);
+    updateTallyUI();
+    Sfx.unlock();
+    Sfx.click();
+  }
+
+  function toggleMute() {
+    Sfx.unlock();
+    Sfx.toggleMute();
+    updateMuteIcon();
+  }
+
+  function updateMuteIcon() {
+    const m = Sfx.isMuted();
+    muteBtn.classList.toggle('on', m);
+    muteBtn.setAttribute('aria-label', m ? 'Unmute' : 'Mute');
+    muteBtn.title = m ? 'Unmute' : 'Mute';
+  }
+
+  // ---------- input ----------
+
+  for (let i = 0; i < 9; i++) {
+    cells[i].addEventListener('click', () => { Sfx.unlock(); place(i, false); });
+  }
+
+  modeBtns.ai.addEventListener('click', () => startMode('ai'));
+  modeBtns.pvp.addEventListener('click', () => startMode('pvp'));
+  modeBtns.learn.addEventListener('click', () => startMode('learn'));
+  chips.tally.addEventListener('click', () => setScoring('tally'));
+  chips.first5.addEventListener('click', () => setScoring('first5'));
+  chips.single.addEventListener('click', () => setScoring('single'));
+  againBtn.addEventListener('click', again);
+  menuBtn.addEventListener('click', goMenu);
+  muteBtn.addEventListener('click', toggleMute);
+
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    Sfx.unlock();
+
+    if (k >= '1' && k <= '9') {
+      e.preventDefault();
+      place(+k - 1, false);
+      return;
+    }
+    if (k === 'Escape') {
+      e.preventDefault();
+      goMenu();
+      return;
+    }
+    if (k === 'm' || k === 'M') {
+      toggleMute();
+      return;
+    }
+    if (k.indexOf('Arrow') === 0) {
+      const ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains('cell')) {
+        e.preventDefault();
+        const cur = cells.indexOf(ae);
+        let c = cur % 3;
+        let r = (cur / 3) | 0;
+        if (k === 'ArrowLeft') c = Math.max(0, c - 1);
+        if (k === 'ArrowRight') c = Math.min(2, c + 1);
+        if (k === 'ArrowUp') r = Math.max(0, r - 1);
+        if (k === 'ArrowDown') r = Math.min(2, r + 1);
+        cells[r * 3 + c].focus();
+      }
+    }
+  });
+
+  // ---------- init ----------
+
+  const savedTally = loadJSON(TALLY_KEY, null);
+  if (savedTally && Number.isFinite(savedTally.x) && Number.isFinite(savedTally.d) && Number.isFinite(savedTally.o)) {
+    tally = savedTally;
+  }
+  streak = loadNum(STREAK_KEY);
+  updateTallyUI();
+  updateMuteIcon();
+  menuPanel.hidden = false;
+  endPanel.hidden = true;
+  setOverlay(true);
+  resizeFx();
+  window.addEventListener('resize', resizeFx);
+
+  // Read-only handle for tests and debugging.
+  window.__ttt = {
+    get state() { return state; },
+    get board() { return board.slice(); },
+    get turn() { return turn; },
+    get mode() { return mode; },
+    get scoring() { return scoring; },
+    get result() { return result; },
+    get tally() { return { x: tally.x, d: tally.d, o: tally.o }; },
+    get streak() { return streak; },
+    get roundMisses() { return roundMisses; },
+    get matchEnd() { return matchEnd; },
+    best: (b, t) => bestMoves(b.slice(), t),
+    classify: (b, cell, t) => classify(b.slice(), cell, t),
+    clickCell: (i) => place(i, false)
+  };
+})();
+</script>
+</body>
+</html>
