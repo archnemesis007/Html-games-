@@ -7,6 +7,7 @@ One arcade app, many short games. `index.html` is the lobby; every game is a sel
 - Register it in `games.js`: `{ id, title, file, icon }` — `icon` optional (SVG markup, 32×32 viewBox).
 - The lobby reads `games.js` and renders the card. No other wiring.
 - Every game also opens standalone: double-click the file, or Quick Look on iOS.
+- Find the next game: `node tools/find-game.js` prints a paste-ready brief for any AI; save its JSON answer and `node tools/find-game.js --check ideas.json` validates it against the rules before you build.
 
 ## Injecting a game
 1. Build `<game>.html` under the standards below.
