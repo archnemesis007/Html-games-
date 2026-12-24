@@ -1084,8 +1084,8 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     roundMisses = 0;
     matchEnd = false;
     for (let i = 0; i < 9; i++) {
-      mx[i].hidden = true;
-      mo[i].hidden = true;
+      mx[i].setAttribute('hidden', '');
+      mo[i].setAttribute('hidden', '');
       ring[i].hidden = true;
       tag[i].hidden = true;
       cells[i].classList.remove('x', 'o', 'dim', 'miss');
@@ -1197,10 +1197,10 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     board[i] = turn;
     if (turn === 'X') {
-      mx[i].hidden = false;
+      mx[i].removeAttribute('hidden');
       cells[i].classList.add('x');
     } else {
-      mo[i].hidden = false;
+      mo[i].removeAttribute('hidden');
       cells[i].classList.add('o');
     }
     Sfx.place(i, turn);
