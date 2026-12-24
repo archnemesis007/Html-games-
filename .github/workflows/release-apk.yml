@@ -1,9 +1,6 @@
 name: release-apk
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -85,9 +82,7 @@ jobs:
             tail -20 "$RUNNER_TEMP/build.log" | sed 's/^/::error::/'
             exit 1
           fi
-          ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs /'
-          FP=$(keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
-          echo "::notice title=Key used by this build::$FP"
+          ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs::/'
 
       - name: Verify signature
         run: |
@@ -96,6 +91,8 @@ jobs:
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify "$APK" || { echo "::error::apksigner verify failed"; exit 1; }
             echo "::notice title=Signature::apksigner verify passed"
+            CERT=$("$APKSIGNER" verify --print-certs "$APK" | grep 'certificate SHA-256 digest' | head -1 | sed 's/^ *//')
+            echo "::notice title=Signing cert::$CERT"
           else
             echo "::notice title=Signature::apksigner not found — skipped"
           fi
