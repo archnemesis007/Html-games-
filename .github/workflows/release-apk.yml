@@ -1,0 +1,130 @@
+name: release-apk
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0). Empty = test build, artifact only.'
+        required: false
+        default: ''
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The debug keystore lives in the branch-scoped cache so every build
+      # signs with the SAME key — updates install over previous releases.
+      - name: Cache signing keystore (stable signature)
+        uses: actions/cache@v6
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
+
+      - name: Cache Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+          key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/*') }}
+          restore-keys: gradle-
+
+      - name: Show active signing key
+        run: |
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            FP=$(keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
+            echo "::notice title=Signing key::$FP"
+          else
+            echo "::notice title=Signing key::no cached key yet — one will be created and cached"
+          fi
+
+      - name: Prefer release keystore from secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+            echo "::notice title=Signing key::using RELEASE_KEYSTORE_* secrets"
+          else
+            echo "No keystore secrets — signing with the cached debug key."
+          fi
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || format('dev.{0}', github.run_number) }}
+          APK_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          cd android
+          if ./gradlew assembleRelease --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            echo "Build OK"
+          else
+            echo "::error::Gradle build failed — tail:"
+            tail -50 "$RUNNER_TEMP/build.log" | sed 's/^/::error::/'
+            exit 1
+          fi
+
+      - name: Verify signature
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(find "${ANDROID_HOME:-/opt/android-sdk}" -name apksigner -type f 2>/dev/null | sort | tail -1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify "$APK" || { echo "::error::apksigner verify failed"; exit 1; }
+            echo "::notice title=Signature::apksigner verify passed"
+          else
+            echo "::notice title=Signature::apksigner not found — skipped"
+          fi
+
+      - name: Verify APK contents
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          path = 'android/app/build/outputs/apk/release/app-release.apk'
+          z = zipfile.ZipFile(path)
+          names = z.namelist()
+          for a in ['assets/index.html', 'assets/games.js',
+                    'assets/snake.html', 'assets/tic-tac-toe.html']:
+              assert a in names, 'missing ' + a
+              print('asset ok:', a, z.getinfo(a).file_size, 'bytes')
+              print(f'::notice title=APK asset::{a} ({z.getinfo(a).file_size} bytes)')
+          for p in ['AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
+              assert p in names, 'missing ' + p
+              print('present:', p)
+          print(f'::notice title=APK verified::{len(names)} entries, {os.path.getsize(path)} bytes')
+          PY
+
+      - name: Publish GitHub release
+        if: ${{ inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          fi
+          echo "::notice title=Release::$TAG published — signed APK on the Releases page"
+
+      - name: Upload artifact (test builds)
+        if: ${{ inputs.tag == '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: games-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

@@ -22,9 +22,10 @@ One arcade app, many short games. `index.html` is the lobby; every game is a sel
 ## Android APK
 The `android/` project wraps the lobby in a fullscreen WebView and ships the root `*.html` / `games.js` as assets. Gradle copies them in on every build, so injecting a game never touches the Android side.
 
-- **CI (recommended)**: every push runs `.github/workflows/build-apk.yml`. Download the installable APK from Actions → `build-apk` → Artifacts.
+- **Release**: Actions → `release-apk` → Run workflow → enter a tag (e.g. `v1.0`). CI builds, verifies, and publishes a signed APK on the Releases page — one stable download link. Leave the tag empty for a test build (artifact `games-apk` instead). Ordinary pushes build nothing.
 - **Local**: open `android/` in Android Studio and Run, or `cd android && ./gradlew assembleDebug`. Output: `android/app/build/outputs/apk/debug/app-debug.apk`.
-- Debug-signed — fine for your own phone. Release keystore later: `keytool -genkey -v -keystore release.jks -keyalg RSA -validity 10000 -alias games`, then wire `signingConfigs.release` into `android/app/build.gradle`.
+- **Signing**: builds sign with the `RELEASE_KEYSTORE_*` repo secrets when they are set, otherwise with a debug keystore kept in the Actions cache — same key every run, so each release installs as an upgrade. The run log prints the active key fingerprint; compare it between runs to confirm. Permanent key: `release-keystore/` (git-ignored) holds a PKCS#12 keystore + passwords — base64 it into the secrets and it takes over (one signature change, then permanent).
+- Version: tag as version name (or `dev.<run>`), versionCode = run number — every release upgrades cleanly over the previous one.
 - No `INTERNET` permission — offline by construction. Android back = lobby back (WebView history follows the `#hash` navigation).
 
 ## Standards

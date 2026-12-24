@@ -10,16 +10,27 @@ android {
         applicationId 'com.archnemesis007.htmlgames'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode (System.getenv('APK_VERSION_CODE') ?: '1').toInteger()
+        versionName System.getenv('APK_VERSION_NAME') ?: '1.0'
+    }
+
+    signingConfigs {
+        release {
+            storeType 'PKCS12'
+            def ksFile = System.getenv('KEYSTORE_FILE')
+            storeFile ksFile ? file(ksFile) : null
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias System.getenv('KEY_ALIAS')
+            keyPassword System.getenv('KEY_PASSWORD')
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            // Personal installs: debug signing. For a real release keystore,
-            // add signingConfigs.release here (see README).
-            signingConfig signingConfigs.debug
+            // Release keystore when secrets are configured, else the cached
+            // debug key (same key every CI run → upgrades install cleanly).
+            signingConfig System.getenv('KEYSTORE_FILE') ? signingConfigs.release : signingConfigs.debug
         }
     }
 
