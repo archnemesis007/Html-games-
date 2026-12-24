@@ -73,11 +73,12 @@ jobs:
           APK_VERSION_CODE: ${{ github.run_number }}
         run: |
           cd android
+          set -o pipefail
           if ./gradlew assembleRelease --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"; then
             echo "Build OK"
           else
             echo "::error::Gradle build failed — tail:"
-            tail -50 "$RUNNER_TEMP/build.log" | sed 's/^/::error::/'
+            tail -60 "$RUNNER_TEMP/build.log" | sed 's/^/::error::/'
             exit 1
           fi
 
