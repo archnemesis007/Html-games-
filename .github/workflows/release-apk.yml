@@ -46,14 +46,14 @@ jobs:
           mkdir -p .ci-keystore
           KS=.ci-keystore/debug.p12
           if [ -f "$KS" ]; then
-            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -iE 'SHA-?256' | head -1 | sed 's/.*: *//' | tr -d ' ,')
+            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -iE 'SHA-?256' | head -1 | sed 's/.*(SHA-256): *//' | tr -d ' ,')
             echo "::notice title=Signing key::restored from cache — $FP"
           else
             keytool -genkeypair -keystore "$KS" -storetype PKCS12 \
               -storepass android -keypass android -alias debugkey \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -iE 'SHA-?256' | head -1 | sed 's/.*: *//' | tr -d ' ,')
+            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -iE 'SHA-?256' | head -1 | sed 's/.*(SHA-256): *//' | tr -d ' ,')
             echo "::notice title=Signing key::generated and cached — $FP"
           fi
           {
