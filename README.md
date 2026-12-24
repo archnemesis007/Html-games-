@@ -19,6 +19,14 @@ One arcade app, many short games. `index.html` is the lobby; every game is a sel
 - A single game file needs nothing: open it directly.
 - Airplane Mode should change nothing. If it does, an external link slipped in.
 
+## Android APK
+The `android/` project wraps the lobby in a fullscreen WebView and ships the root `*.html` / `games.js` as assets. Gradle copies them in on every build, so injecting a game never touches the Android side.
+
+- **CI (recommended)**: every push runs `.github/workflows/build-apk.yml`. Download the installable APK from Actions → `build-apk` → Artifacts.
+- **Local**: open `android/` in Android Studio and Run, or `cd android && ./gradlew assembleDebug`. Output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+- Debug-signed — fine for your own phone. Release keystore later: `keytool -genkey -v -keystore release.jks -keyalg RSA -validity 10000 -alias games`, then wire `signingConfigs.release` into `android/app/build.gradle`.
+- No `INTERNET` permission — offline by construction. Android back = lobby back (WebView history follows the `#hash` navigation).
+
 ## Standards
 
 ### Feel

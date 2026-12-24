@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.archnemesis007.htmlgames'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.archnemesis007.htmlgames'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Personal installs: debug signing. For a real release keystore,
+            // add signingConfigs.release here (see README).
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.13.1'
+}
+
+// Ship the games: every root-level *.html / *.js (plus vendor/) is copied
+// into assets on each build, so injecting a game never touches this project.
+tasks.register('copyGames', Copy) {
+    from(rootDir.parentFile) {
+        include '*.html'
+        include '*.js'
+        include 'vendor/**'
+    }
+    into layout.projectDirectory.dir('src/main/assets')
+    doFirst { delete layout.projectDirectory.dir('src/main/assets') }
+}
+
+preBuild.dependsOn('copyGames')
