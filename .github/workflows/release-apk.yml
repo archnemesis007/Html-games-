@@ -46,14 +46,14 @@ jobs:
           mkdir -p .ci-keystore
           KS=.ci-keystore/debug.p12
           if [ -f "$KS" ]; then
-            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
+            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -iE 'SHA-?256' | head -1 | sed 's/.*: *//' | tr -d ' ,')
             echo "::notice title=Signing key::restored from cache — $FP"
           else
             keytool -genkeypair -keystore "$KS" -storetype PKCS12 \
               -storepass android -keypass android -alias debugkey \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
-            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
+            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -iE 'SHA-?256' | head -1 | sed 's/.*: *//' | tr -d ' ,')
             echo "::notice title=Signing key::generated and cached — $FP"
           fi
           {
@@ -69,17 +69,19 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+            {
+              echo "KEYSTORE_FILE=$RUNNER_TEMP/release.p12"
+              echo "KEYSTORE_PASSWORD=${{ secrets.RELEASE_KEYSTORE_PASSWORD }}"
+              echo "KEY_ALIAS=${{ secrets.RELEASE_KEY_ALIAS }}"
+              echo "KEY_PASSWORD=${{ secrets.RELEASE_KEY_PASSWORD }}"
+            } >> "$GITHUB_ENV"
             echo "::notice title=Signing key::using RELEASE_KEYSTORE_* secrets"
           else
-            echo "No keystore secrets — signing with the cached debug key."
+            echo "No keystore secrets — signing with the cached key."
           fi
 
       - name: Build release APK
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || format('dev.{0}', github.run_number) }}
           APK_VERSION_CODE: ${{ github.run_number }}
         run: |
