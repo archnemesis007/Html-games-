@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: JDK 17
         uses: actions/setup-java@v5
@@ -34,14 +34,17 @@ jobs:
                     'assets/snake.html', 'assets/tic-tac-toe.html']:
               assert a in names, 'missing ' + a
               print('asset ok:', a, z.getinfo(a).file_size, 'bytes')
+              print(f'::notice title=APK asset::{a} ({z.getinfo(a).file_size} bytes)')
           for p in ['AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
               assert p in names, 'missing ' + p
               print('present:', p)
+          line = f'{len(names)} entries, {os.path.getsize(path)} bytes'
           print('entries:', len(names), '| apk size:', os.path.getsize(path), 'bytes')
+          print(f'::notice title=APK verified::{line} — all game assets bundled')
           PY
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: games-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
