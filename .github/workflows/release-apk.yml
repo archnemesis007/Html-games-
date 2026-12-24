@@ -23,12 +23,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # The debug keystore lives in the branch-scoped cache so every build
-      # signs with the SAME key — updates install over previous releases.
+      # The signing keystore lives in a branch-scoped cache so every build
+      # signs with the SAME key — releases install as upgrades, never
+      # "App not installed" signature conflicts.
       - name: Cache signing keystore (stable signature)
         uses: actions/cache@v6
         with:
-          path: ~/.android/debug.keystore
+          path: .ci-keystore
           key: debug-keystore-v1
 
       - name: Cache Gradle
@@ -40,14 +41,27 @@ jobs:
           key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/*') }}
           restore-keys: gradle-
 
-      - name: Show active signing key
+      - name: Ensure signing keystore
         run: |
-          if [ -f "$HOME/.android/debug.keystore" ]; then
-            FP=$(keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
-            echo "::notice title=Signing key::$FP"
+          mkdir -p .ci-keystore
+          KS=.ci-keystore/debug.p12
+          if [ -f "$KS" ]; then
+            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
+            echo "::notice title=Signing key::restored from cache — $FP"
           else
-            echo "::notice title=Signing key::no cached key yet — one will be created and cached"
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 \
+              -storepass android -keypass android -alias debugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            FP=$(keytool -list -keystore "$KS" -storepass android -storetype PKCS12 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
+            echo "::notice title=Signing key::generated and cached — $FP"
           fi
+          {
+            echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/$KS"
+            echo "KEYSTORE_PASSWORD=android"
+            echo "KEY_ALIAS=debugkey"
+            echo "KEY_PASSWORD=android"
+          } >> "$GITHUB_ENV"
 
       - name: Prefer release keystore from secrets
         env:
@@ -66,7 +80,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dev.{0}', github.run_number)) }}
+          APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || format('dev.{0}', github.run_number) }}
           APK_VERSION_CODE: ${{ github.run_number }}
         run: |
           cd android
@@ -116,10 +130,10 @@ jobs:
           PY
 
       - name: Publish GitHub release
-        if: ${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ inputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -130,7 +144,7 @@ jobs:
           echo "::notice title=Release::$TAG published — signed APK on the Releases page"
 
       - name: Upload artifact (test builds)
-        if: ${{ inputs.tag == '' && !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ inputs.tag == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: games-apk
