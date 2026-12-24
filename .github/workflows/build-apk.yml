@@ -15,13 +15,30 @@ jobs:
         uses: actions/checkout@v4
 
       - name: JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Build debug APK
         run: cd android && ./gradlew assembleDebug --no-daemon
+
+      - name: Verify APK contents
+        run: |
+          python3 - <<'PY'
+          import os, zipfile
+          path = 'android/app/build/outputs/apk/debug/app-debug.apk'
+          z = zipfile.ZipFile(path)
+          names = z.namelist()
+          for a in ['assets/index.html', 'assets/games.js',
+                    'assets/snake.html', 'assets/tic-tac-toe.html']:
+              assert a in names, 'missing ' + a
+              print('asset ok:', a, z.getinfo(a).file_size, 'bytes')
+          for p in ['AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
+              assert p in names, 'missing ' + p
+              print('present:', p)
+          print('entries:', len(names), '| apk size:', os.path.getsize(path), 'bytes')
+          PY
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
