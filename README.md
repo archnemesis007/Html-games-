@@ -1,14 +1,22 @@
 # HTML Games
 
-One game per branch. Static files only, no build step. Serve the folder over any static server and play — or just open the file.
+One arcade app, many short games. `index.html` is the lobby; every game is a self-contained HTML file beside it.
 
-## Packaging
-- One self-contained `index.html` per game: HTML, CSS, and JS inline.
-- Zero external requests: no CDNs, no web fonts, no image or audio files. Graphics on canvas or inline SVG; sound synthesized with Web Audio.
-- Phone-ready: pinch zoom and pull-to-refresh disabled, touch controls first, safe-area padding.
+## Workflow
+- Build each game as one self-contained file: `<game>.html`.
+- Register it in `games.js`: `{ id, title, file, icon }` — `icon` optional (SVG markup, 32×32 viewBox).
+- The lobby reads `games.js` and renders the card. No other wiring.
+- Every game also opens standalone: double-click the file, or Quick Look on iOS.
 
-## Offline
-- Copy `index.html` to your phone and open it. Android: Chrome or any local-file viewer. iOS: Files app, then the file (Quick Look renders it).
+## Injecting a game
+1. Build `<game>.html` under the standards below.
+2. Add one entry to `games.js`.
+3. Test twice: inside the lobby, and standalone.
+4. Commit.
+
+## Serving
+- The lobby iframes sibling files, so it needs the folder: any static server, GitHub Pages, or a folder-capable phone viewer (e.g. HTML Lite).
+- A single game file needs nothing: open it directly.
 - Airplane Mode should change nothing. If it does, an external link slipped in.
 
 ## Standards
@@ -29,3 +37,7 @@ One game per branch. Static files only, no build step. Serve the folder over any
 
 ### Text
 - Menus, HUD, overlays: plain labels, few words. No filler, no hype.
+
+### Packaging
+- Each game is one file: HTML, CSS, JS inline. No CDNs, no web fonts, no image or audio files. Graphics on canvas or inline SVG; sound synthesized with Web Audio.
+- Phone-ready: pinch zoom and pull-to-refresh disabled, touch controls first, safe-area padding.
