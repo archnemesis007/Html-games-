@@ -74,13 +74,18 @@ jobs:
         run: |
           cd android
           set -o pipefail
-          if ./gradlew assembleRelease --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"; then
-            echo "Build OK"
-          else
-            echo "::error::Gradle build failed — tail:"
-            tail -60 "$RUNNER_TEMP/build.log" | sed 's/^/::error::/'
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
+          RC=$?
+          echo "gradle exit code: $RC"
+          echo "log bytes: $(wc -c < "$RUNNER_TEMP/build.log")"
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::Gradle failed (exit $RC) — error context:"
+            grep -nE 'What went wrong|FAILURE:|Caused by:|error:|Exception|Execution failed|Could not' -A4 "$RUNNER_TEMP/build.log" | tail -60 | sed 's/^/::error::/' || true
+            echo "::error::log tail:"
+            tail -15 "$RUNNER_TEMP/build.log" | sed 's/^/::error::/'
             exit 1
           fi
+          ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs /'
 
       - name: Verify signature
         run: |
