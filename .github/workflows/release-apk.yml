@@ -1,6 +1,9 @@
 name: release-apk
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       tag:
@@ -66,7 +69,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || format('dev.{0}', github.run_number) }}
+          APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || format('dev.{0}', github.run_number)) }}
           APK_VERSION_CODE: ${{ github.run_number }}
         run: |
           cd android
@@ -108,10 +111,10 @@ jobs:
           PY
 
       - name: Publish GitHub release
-        if: ${{ inputs.tag != '' }}
+        if: ${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/') }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -122,7 +125,7 @@ jobs:
           echo "::notice title=Release::$TAG published — signed APK on the Releases page"
 
       - name: Upload artifact (test builds)
-        if: ${{ inputs.tag == '' }}
+        if: ${{ inputs.tag == '' && !startsWith(github.ref, 'refs/tags/') }}
         uses: actions/upload-artifact@v7
         with:
           name: games-apk
