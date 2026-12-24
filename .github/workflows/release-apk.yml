@@ -86,6 +86,8 @@ jobs:
             exit 1
           fi
           ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs /'
+          FP=$(keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android 2>/dev/null | grep -i 'SHA256' | head -1 | tr -d ' ,')
+          echo "::notice title=Key used by this build::$FP"
 
       - name: Verify signature
         run: |
