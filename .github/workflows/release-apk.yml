@@ -116,19 +116,25 @@ jobs:
       - name: Verify APK contents
         run: |
           python3 - <<'PY'
-          import os, zipfile
+          import os, re, zipfile
           path = 'android/app/build/outputs/apk/release/app-release.apk'
           z = zipfile.ZipFile(path)
-          names = z.namelist()
-          for a in ['assets/index.html', 'assets/games.js',
-                    'assets/snake.html', 'assets/tic-tac-toe.html']:
+          names = set(z.namelist())
+          src = open('games.js', encoding='utf-8').read()
+          files = re.findall(r"file:\s*'([^']+)'", src)
+          assert files, 'no game files parsed from games.js'
+          for a in ['assets/index.html', 'assets/games.js'] + ['assets/' + f for f in files]:
               assert a in names, 'missing ' + a
-              print('asset ok:', a, z.getinfo(a).file_size, 'bytes')
               print(f'::notice title=APK asset::{a} ({z.getinfo(a).file_size} bytes)')
+          registered = set(files)
+          in_apk = {n.split('/')[-1] for n in names if n.startswith('assets/') and n.endswith('.html')} - {'index.html'}
+          unregistered = in_apk - registered
+          never_copied = registered - in_apk
+          assert not unregistered, 'unregistered html in APK: ' + ', '.join(sorted(unregistered))
+          assert not never_copied, 'registered game missing from APK: ' + ', '.join(sorted(never_copied))
           for p in ['AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
               assert p in names, 'missing ' + p
-              print('present:', p)
-          print(f'::notice title=APK verified::{len(names)} entries, {os.path.getsize(path)} bytes')
+          print(f'::notice title=APK verified::{len(files)} games, {len(names)} entries, {os.path.getsize(path)} bytes')
           PY
 
       - name: Publish GitHub release
