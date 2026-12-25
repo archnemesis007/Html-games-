@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Memory Flip</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2310161d'/><rect x='5' y='9' width='9' height='15' rx='2' fill='none' stroke='%2322c55e' stroke-width='2.5'/><rect x='17' y='8' width='10' height='16' rx='2' fill='%23fbbf24'/></svg>">
+<style>
+  :root {
+    --bg: #10161d;
+    --panel: #161d26;
+    --line: #1f2937;
+    --text: #e2e8f0;
+    --dim: #94a3b8;
+    --accent: #22c55e;
+    --gold: #fbbf24;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .app {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) calc(env(safe-area-inset-right, 0px) + 12px) calc(env(safe-area-inset-bottom, 0px) + 10px) calc(env(safe-area-inset-left, 0px) + 12px);
+  }
+  .hud {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 2px 10px;
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 20;
+  }
+  .brand { font-weight: 800; font-size: 19px; letter-spacing: .5px; color: var(--gold); margin-right: auto; }
+  .box {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 4px 12px;
+    text-align: center;
+    min-width: 62px;
+  }
+  .box .lbl { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); }
+  .box .val { display: block; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .box.bump { animation: bump .25s ease; }
+  @keyframes bump { 40% { transform: scale(1.14); border-color: var(--accent); } }
+  .icon-btn {
+    width: 40px; height: 40px;
+    display: grid; place-items: center;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--dim);
+    cursor: pointer;
+  }
+  .icon-btn:hover { color: var(--text); }
+  .icon-btn:active { transform: scale(.94); }
+  .icon-btn svg { width: 19px; height: 19px; }
+  .stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .wrap { position: relative; width: min(100%, 430px); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 9px;
+    width: 100%;
+    aspect-ratio: 1;
+    position: relative;
+    z-index: 1;
+  }
+  .card {
+    position: relative;
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    aspect-ratio: 1;
+    perspective: 700px;
+    font-family: inherit;
+  }
+  .card .inner {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    transition: transform .34s cubic-bezier(.25, .9, .3, 1.08);
+  }
+  .card.up .inner, .card.matched .inner { transform: rotateY(180deg); }
+  .face {
+    position: absolute;
+    inset: 0;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+  }
+  .face.back {
+    background: #232d3b;
+    border: 1px solid rgba(148, 163, 184, .16);
+    background-image: radial-gradient(rgba(148, 163, 184, .28) 1.6px, transparent 1.6px);
+    background-size: 13px 13px;
+    background-position: center;
+  }
+  .face.front {
+    background: #e2e8f0;
+    transform: rotateY(180deg);
+    border: 2.5px solid transparent;
+  }
+  .face.front svg { width: 68%; height: 68%; }
+  .card.matched .face.front { border-color: var(--accent); }
+  .card.matched .face.front svg { animation: matchedPop .32s ease; }
+  @keyframes matchedPop { 45% { transform: scale(1.22); } }
+  .card.wrong { animation: shakeCard .34s ease; }
+  @keyframes shakeCard {
+    20%, 60% { transform: translateX(-5px); }
+    40%, 80% { transform: translateX(5px); }
+  }
+  .card.cur { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 11px; }
+  #fx {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    width: 100%;
+    height: 100%;
+  }
+  .hint { text-align: center; padding-top: 12px; font-size: 12px; color: var(--dim); opacity: .75; position: relative; z-index: 5; }
+  /* overlays */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(16, 22, 29, .92);
+    z-index: 10;
+    transition: opacity .18s ease;
+  }
+  .overlay[hidden] { display: none; }
+  .panel { text-align: center; padding: 20px; max-width: 330px; }
+  .logo { display: flex; gap: 8px; justify-content: center; margin-bottom: 14px; }
+  .logo i {
+    width: 34px; height: 46px;
+    border-radius: 7px;
+    display: block;
+    background: #232d3b;
+    border: 1px solid rgba(148, 163, 184, .3);
+  }
+  .logo i:nth-child(2) {
+    background: #e2e8f0;
+    border: none;
+    position: relative;
+    transform: rotate(8deg);
+  }
+  .logo i:nth-child(2)::after {
+    content: '';
+    position: absolute;
+    inset: 9px;
+    background: #fbbf24;
+    clip-path: polygon(50% 0, 100% 38%, 82% 100%, 18% 100%, 0 38%);
+  }
+  h1 { font-size: 30px; font-weight: 800; }
+  .tag {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 2px 12px;
+    border-radius: 999px;
+    background: rgba(34, 197, 94, .15);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .sub { color: var(--dim); font-size: 14px; margin: 6px 0 16px; }
+  .sub b { color: var(--gold); font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    min-height: 46px;
+    padding: 0 26px;
+    border-radius: 12px;
+    border: none;
+    background: var(--accent);
+    color: #052e16;
+    font-size: 16px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .btn:active { transform: scale(.97); }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--dim); }
+  .btn.ghost:hover { color: var(--text); border-color: var(--dim); }
+  .kicker { margin-top: 14px; font-size: 12px; color: var(--dim); opacity: .8; }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hud">
+    <span class="brand">Memory Flip</span>
+    <div class="box"><span class="lbl">Time</span><span class="val" id="time">0</span></div>
+    <div class="box"><span class="lbl">Moves</span><span class="val" id="moves">0</span></div>
+    <div class="box" id="bestBox"><span class="lbl">Best</span><span class="val" id="best">—</span></div>
+    <button class="icon-btn" id="muteBtn" aria-label="Sound">
+      <svg id="icoSound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18 6a8.5 8.5 0 0 1 0 12"/></svg>
+      <svg id="icoMute" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>
+    </button>
+    <button class="icon-btn" id="pauseBtn" aria-label="Pause">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+    </button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="wrap" id="wrap">
+      <div class="grid" id="grid" role="grid" aria-label="Card grid"></div>
+      <canvas id="fx"></canvas>
+      <div class="hint">Tap two cards to find the pair</div>
+    </div>
+
+    <div class="overlay" id="titleScreen">
+      <div class="panel">
+        <div class="logo"><i></i><i></i><i></i></div>
+        <div class="sub">Best <b id="bestTitle">—</b></div>
+        <div class="row"><button class="btn" id="playBtn">Play</button></div>
+        <div class="kicker">8 pairs · fewest moves wins</div>
+      </div>
+    </div>
+
+    <div class="overlay" id="pauseScreen" hidden>
+      <div class="panel">
+        <h1>Paused</h1>
+        <div class="sub">Moves <b id="pauseMoves">0</b></div>
+        <div class="row">
+          <button class="btn" id="resumeBtn">Resume</button>
+          <button class="btn ghost" id="pauseNewBtn">New game</button>
+          <button class="btn ghost" id="pauseTitleBtn">Title</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="winScreen" hidden>
+      <div class="panel">
+        <h1 style="color:var(--accent)">Cleared</h1>
+        <div class="sub">Time <b id="winTime">0</b>s · Moves <b id="winMoves">0</b> · Best <b id="winBest">—</b></div>
+        <div><span class="tag" id="winTag" hidden>Clean</span></div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="winNewBtn">New game</button>
+          <button class="btn ghost" id="winTitleBtn">Title</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+'use strict';
+
+/* ---------- storage ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+const BEST_KEY = 'memory-flip.best';
+const MUTED_KEY = 'memory-flip.muted';
+
+/* ---------- audio ---------- */
+const Sfx = (function () {
+  let ctx = null, master = null;
+  let muted = store.get(MUTED_KEY, '0') === '1';
+  function ensure() {
+    if (ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.75;
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -8; lim.knee.value = 8; lim.ratio.value = 12;
+    lim.attack.value = 0.003; lim.release.value = 0.15;
+    master.connect(lim); lim.connect(ctx.destination);
+  }
+  function unlock() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); }
+  function tone(f0, dur, type, vol, f1) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.03);
+  }
+  function noise(dur, freq, vol, q) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    const len = Math.max(1, (dur * ctx.sampleRate) | 0);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = q || 1;
+    const g = ctx.createGain(); g.gain.value = vol;
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(t);
+  }
+  return {
+    unlock,
+    isMuted() { return muted; },
+    toggle() {
+      muted = !muted;
+      store.set(MUTED_KEY, muted ? '1' : '0');
+      if (master) master.gain.value = muted ? 0 : 0.75;
+      return muted;
+    },
+    click() { tone(660, 0.05, 'square', 0.1, 880); },
+    flip() { noise(0.07, 1400, 0.14, 2); },
+    match(streak) {
+      const f = 520 * Math.pow(2, Math.min(streak, 8) * 0.07);
+      tone(f, 0.1, 'sine', 0.2);
+      setTimeout(() => tone(f * 1.5, 0.12, 'sine', 0.15), 70);
+    },
+    miss() { tone(300, 0.1, 'square', 0.14, 200); setTimeout(() => tone(190, 0.14, 'square', 0.12, 140), 90); },
+    win() { [0, 4, 7, 12, 16, 19].forEach((s, i) => setTimeout(() => tone(262 * Math.pow(2, s / 12), 0.2, 'triangle', 0.2), i * 85)); },
+    pause() { tone(440, 0.07, 'sine', 0.14, 300); }
+  };
+})();
+
+/* ---------- helpers ---------- */
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = id => document.getElementById(id);
+
+/*8 shape+color pairs (pure, tested) */
+const SHAPES = [
+  { color: '#ef4444', svg: '<circle cx="20" cy="20" r="13"/>' },
+  { color: '#3b82f6', svg: '<rect x="7" y="7" width="26" height="26" rx="4"/>' },
+  { color: '#22c55e', svg: '<path d="M20 6 34 32H6Z"/>' },
+  { color: '#fbbf24', svg: '<path d="M20 5l4.2 9.4 10.3 1-7.7 6.9 2.2 10.1L20 26.6l-9 5.8 2.2-10.1-7.7-6.9 10.3-1z"/>' },
+  { color: '#a855f7', svg: '<path d="M20 5 35 20 20 35 5 20Z"/>' },
+  { color: '#ec4899', svg: '<path d="M10 6 20 16 30 6 34 10 24 20 34 30 30 34 20 24 10 34 6 30 16 20 6 10Z"/>' },
+  { color: '#14b8a6', svg: '<path d="M20 5 33 12.5v15L20 35 7 27.5v-15Z"/>' },
+  { color: '#fb7185', svg: '<path d="M20 33C10 25 5 19 5 14a8 8 0 0 1 15-4 8 8 0 0 1 15 4c0 5-5 11-15 19Z"/>' }
+];
+
+/* Fisher-Yates deck of 16 cards — each symbol exactly twice (pure, tested) */
+function shuffleDeck(rng) {
+  rng = rng || Math.random;
+  const deck = [];
+  for (let s = 0; s < 8; s++) { deck.push(s, s); }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = (rng() * (i + 1)) | 0;
+    const t = deck[i]; deck[i] = deck[j]; deck[j] = t;
+  }
+  return deck;
+}
+
+/* ---------- state ---------- */
+const grid = $('grid');
+const cards = [];
+let deck = [];
+let up = [];               // indices currently face-up (max 2)
+let matched = new Set();
+let lock = false;
+let moves = 0, streak = 0;
+let state = 'title';       // title | play | pause | win
+let seconds = 0;
+let best = Number(store.get(BEST_KEY, '0')) || 0;
+let curIdx = 0;
+
+for (let i = 0; i < 16; i++) {
+  const b = document.createElement('button');
+  b.className = 'card';
+  b.dataset.i = i;
+  b.setAttribute('role', 'gridcell');
+  b.setAttribute('aria-label', 'Card ' + (i + 1));
+  b.innerHTML = '<span class="inner"><span class="face back"></span><span class="face front"></span></span>';
+  grid.appendChild(b);
+  cards.push(b);
+}
+
+function paintCard(i) {
+  const s = SHAPES[deck[i]];
+  cards[i].querySelector('.face.front').innerHTML =
+    `<svg viewBox="0 0 40 40" fill="${s.color}" aria-hidden="true">${s.svg}</svg>`;
+}
+
+function reset() {
+  deck = shuffleDeck();
+  up = [];
+  matched = new Set();
+  lock = false;
+  moves = 0; streak = 0;
+  seconds = 0;
+  curIdx = 0;
+  $('moves').textContent = '0';
+  $('time').textContent = '0';
+  $('best').textContent = best ? best + 's' : '—';
+  parts = [];
+  for (let i = 0; i < 16; i++) {
+    cards[i].className = 'card';
+    paintCard(i);
+  }
+  updateCursor();
+}
+
+function updateCursor() {
+  cards.forEach((c, i) => c.classList.toggle('cur', i === curIdx && state === 'play'));
+}
+
+function flip(i) {
+  if (state !== 'play' || lock) return;
+  if (matched.has(i) || up.includes(i)) return;
+  Sfx.flip();
+  cards[i].classList.add('up');
+  up.push(i);
+  if (up.length < 2) return;
+
+  moves++;
+  $('moves').textContent = moves;
+  const mb = $('moves').parentElement;
+  mb.classList.remove('bump'); void mb.offsetWidth; mb.classList.add('bump');
+  lock = true;
+
+  const [a, b] = up;
+  if (deck[a] === deck[b]) {
+    streak++;
+    setTimeout(() => {
+      matched.add(a); matched.add(b);
+      cards[a].classList.add('matched');
+      cards[b].classList.add('matched');
+      Sfx.match(streak);
+      burstAtCard(a, SHAPES[deck[a]].color, 12);
+      up = [];
+      lock = false;
+      if (matched.size === 16) winGame();
+    }, RM ? 60 : 340);
+  } else {
+    streak = 0;
+    setTimeout(() => {
+      cards[a].classList.add('wrong');
+      cards[b].classList.add('wrong');
+      Sfx.miss();
+      setTimeout(() => {
+        cards[a].classList.remove('up', 'wrong');
+        cards[b].classList.remove('up', 'wrong');
+        up = [];
+        lock = false;
+      }, RM ? 80 : 420);
+    }, RM ? 80 : 640);
+  }
+}
+
+function winGame() {
+  state = 'win';
+  const t = Math.floor(seconds);
+  const rating = moves === 8 ? 'Perfect' : moves <= 11 ? 'Clean' : '';
+  if (!best || t < best) { best = t; store.set(BEST_KEY, String(best)); }
+  $('winTime').textContent = t;
+  $('winMoves').textContent = moves;
+  $('winBest').textContent = best + 's';
+  $('winTag').hidden = !rating;
+  if (rating) $('winTag').textContent = rating;
+  $('best').textContent = best + 's';
+  confetti();
+  Sfx.win();
+  setTimeout(() => { if (state === 'win') show('winScreen'); }, RM ? 100 : 620);
+}
+
+/* ---------- fx ---------- */
+const fx = $('fx'), fxc = fx.getContext('2d');
+const wrap = $('wrap');
+let parts = [];
+
+function sizeFx() {
+  const r = wrap.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  fx.width = Math.max(1, Math.round(r.width * dpr));
+  fx.height = Math.max(1, Math.round(r.height * dpr));
+  fx.style.width = r.width + 'px';
+  fx.style.height = r.height + 'px';
+  fx._w = r.width; fx._h = r.height; fx._dpr = dpr;
+}
+window.addEventListener('resize', sizeFx);
+
+function cardCenter(i) {
+  const r = cards[i].getBoundingClientRect();
+  const w = wrap.getBoundingClientRect();
+  return { x: r.left - w.left + r.width / 2, y: r.top - w.top + r.height / 2 };
+}
+
+function burstAtCard(i, color, count) {
+  if (RM) count = Math.min(count, 5);
+  const { x, y } = cardCenter(i);
+  for (let k = 0; k < count; k++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 50 + Math.random() * 150;
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: 1.5 + Math.random(), color, size: 2.5 + Math.random() * 3 });
+  }
+}
+
+function confetti() {
+  if (RM) return;
+  const colors = ['#22c55e', '#fbbf24', '#34d399', '#f87171', '#60a5fa'];
+  for (let i = 0; i < 80; i++) {
+    parts.push({
+      x: Math.random() * fx._w, y: -10 - Math.random() * 50,
+      vx: (Math.random() - .5) * 60, vy: 60 + Math.random() * 150,
+      rot: Math.random() * Math.PI, vr: (Math.random() - .5) * 9,
+      life: 1, decay: 0.55 + Math.random() * 0.4,
+      color: colors[i % colors.length], size: 5 + Math.random() * 4, kind: 'confetti'
+    });
+  }
+}
+
+function drawFx(dt) {
+  const d = fx._dpr || 1;
+  fxc.setTransform(d, 0, 0, d, 0, 0);
+  fxc.clearRect(0, 0, fx._w || 0, fx._h || 0);
+  for (const p of parts) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vy += 400 * dt;
+    p.life -= p.decay * dt;
+    fxc.globalAlpha = Math.max(0, Math.min(1, p.life));
+    fxc.fillStyle = p.color;
+    if (p.kind === 'confetti') {
+      fxc.save();
+      fxc.translate(p.x, p.y); fxc.rotate((p.rot || 0) + (p.vr || 0) * p.y * 0.01);
+      fxc.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 1.4);
+      fxc.restore();
+    } else {
+      fxc.beginPath(); fxc.arc(p.x, p.y, p.size, 0, Math.PI * 2); fxc.fill();
+    }
+  }
+  fxc.globalAlpha = 1;
+  parts = parts.filter(p => p.life > 0 && p.y < (fx._h || 0) + 30);
+}
+
+/* ---------- overlays / state ---------- */
+const screens = { title: 'titleScreen', pause: 'pauseScreen', win: 'winScreen' };
+function hideAll() { for (const id of Object.values(screens)) $(id).hidden = true; }
+function show(id) { hideAll(); $(id).hidden = false; }
+
+function setState(s) {
+  state = s;
+  if (s === 'title') { show('titleScreen'); $('bestTitle').textContent = best ? best + 's' : '—'; }
+  else if (s === 'play') hideAll();
+  else if (s === 'pause') { $('pauseMoves').textContent = moves; show('pauseScreen'); }
+  else if (s === 'win') show('winScreen');
+  updateCursor();
+}
+
+function newGame() { reset(); setState('play'); }
+
+/* ---------- input ---------- */
+grid.addEventListener('pointerdown', e => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  Sfx.unlock();
+  const i = +card.dataset.i;
+  if (curIdx !== i) { curIdx = i; updateCursor(); }
+  if (state === 'play') flip(i);
+});
+
+document.addEventListener('keydown', e => {
+  Sfx.unlock();
+  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+    e.preventDefault();
+    if (state === 'play') { Sfx.click(); setState('pause'); }
+    else if (state === 'pause') { Sfx.click(); setState('play'); }
+    return;
+  }
+  if (state !== 'play') {
+    if ((e.key === 'Enter' || e.key === ' ') && state === 'title' && !(e.target.closest && e.target.closest('button'))) {
+      e.preventDefault(); Sfx.click(); newGame();
+    }
+    return;
+  }
+  const col = curIdx % 4, row = (curIdx / 4) | 0;
+  let nr = row, nc = col;
+  if (e.key === 'ArrowUp') nr = Math.max(0, row - 1);
+  else if (e.key === 'ArrowDown') nr = Math.min(3, row + 1);
+  else if (e.key === 'ArrowLeft') nc = Math.max(0, col - 1);
+  else if (e.key === 'ArrowRight') nc = Math.min(3, col + 1);
+  else if (e.key === ' ' || e.key === 'Enter') {
+    const t = e.target;
+    const cardEl = t && t.closest ? t.closest('.card') : null;
+    if (!cardEl && t && t.closest && t.closest('button')) return;  // menu buttons keep their native click
+    e.preventDefault();
+    const idx = cardEl ? +cardEl.dataset.i : curIdx;
+    if (idx !== curIdx) { curIdx = idx; updateCursor(); }
+    flip(idx);
+    return;
+  } else return;
+  e.preventDefault();
+  curIdx = nr * 4 + nc;
+  updateCursor();
+});
+
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') setState('pause'); });
+window.addEventListener('blur', () => { if (state === 'play') setState('pause'); });
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+$('playBtn').addEventListener('click', () => { Sfx.unlock(); Sfx.click(); newGame(); });
+$('resumeBtn').addEventListener('click', () => { Sfx.click(); setState('play'); });
+$('pauseNewBtn').addEventListener('click', () => { Sfx.click(); newGame(); });
+$('pauseTitleBtn').addEventListener('click', () => { Sfx.click(); setState('title'); });
+$('winNewBtn').addEventListener('click', () => { Sfx.click(); newGame(); });
+$('winTitleBtn').addEventListener('click', () => { Sfx.click(); setState('title'); });
+$('pauseBtn').addEventListener('click', () => {
+  Sfx.unlock(); Sfx.click();
+  if (state === 'play') setState('pause');
+  else if (state === 'pause') setState('play');
+});
+$('muteBtn').addEventListener('click', () => {
+  Sfx.unlock(); Sfx.click();
+  const m = Sfx.toggle();
+  $('icoSound').hidden = m; $('icoMute').hidden = !m;
+});
+if (Sfx.isMuted()) { $('icoSound').hidden = true; $('icoMute').hidden = false; }
+
+/* ---------- loop ---------- */
+let last = 0;
+function frame(ts) {
+  const dt = Math.min(0.05, (ts - last) / 1000 || 0);
+  last = ts;
+  if (state === 'play') {
+    seconds += dt;
+    $('time').textContent = Math.floor(seconds);
+  }
+  drawFx(dt);
+  requestAnimationFrame(frame);
+}
+
+/* boot */
+sizeFx();
+reset();
+setState('title');
+requestAnimationFrame(frame);
+
+if (typeof globalThis !== 'undefined') globalThis.__memory = { shuffleDeck, SHAPES };
+</script>
+</body>
+</html>

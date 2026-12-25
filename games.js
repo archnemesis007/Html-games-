@@ -46,5 +46,11 @@ const GAMES = [
     title: 'Brick Breaker',
     file: 'brick-breaker.html',
     icon: '<rect x="4" y="8" width="11" height="7" rx="1.5" fill="currentColor"/><rect x="17" y="8" width="11" height="7" rx="1.5" fill="currentColor" opacity=".55"/><rect x="4" y="17" width="11" height="7" rx="1.5" fill="currentColor" opacity=".55"/><rect x="17" y="17" width="11" height="7" rx="1.5" fill="currentColor"/>'
+  },
+  {
+    id: 'memory-flip',
+    title: 'Memory Flip',
+    file: 'memory-flip.html',
+    icon: '<rect x="4" y="9" width="11" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="17" y="8" width="11" height="16" rx="2.5" fill="currentColor"/>'
   }
 ];
