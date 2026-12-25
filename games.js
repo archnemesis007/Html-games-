@@ -28,5 +28,11 @@ const GAMES = [
     title: '2048',
     file: 'merge-2048.html',
     icon: '<rect x="4" y="4" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="17" y="17" width="11" height="11" rx="2.5" fill="currentColor"/>'
+  },
+  {
+    id: 'flap-flight',
+    title: 'Flap Flight',
+    file: 'flap-flight.html',
+    icon: '<path d="M5 17c5-8 13-11 22-9-4 4-6 7-7 11-4-3-9-3-15-2z" fill="currentColor"/><path d="M12 21q3 3 8 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'
   }
 ];
