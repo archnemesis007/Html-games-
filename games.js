@@ -22,5 +22,11 @@ const GAMES = [
     title: 'Tic-tac-toe',
     file: 'tic-tac-toe.html',
     icon: '<path d="M6 6l8 8M14 6l-8 8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="22" cy="22" r="6" fill="none" stroke="currentColor" stroke-width="3"/>'
+  },
+  {
+    id: 'merge-2048',
+    title: '2048',
+    file: 'merge-2048.html',
+    icon: '<rect x="4" y="4" width="11" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="17" y="17" width="11" height="11" rx="2.5" fill="currentColor"/>'
   }
 ];
