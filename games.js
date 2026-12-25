@@ -40,5 +40,11 @@ const GAMES = [
     title: 'Minesweeper',
     file: 'minesweeper.html',
     icon: '<circle cx="16" cy="16" r="7" fill="currentColor"/><path d="M16 3v5M16 24v5M3 16h5M24 16h5M7 7l3.6 3.6M21.4 21.4L25 25M25 7l-3.6 3.6M10.6 21.4L7 25" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>'
+  },
+  {
+    id: 'brick-breaker',
+    title: 'Brick Breaker',
+    file: 'brick-breaker.html',
+    icon: '<rect x="4" y="8" width="11" height="7" rx="1.5" fill="currentColor"/><rect x="17" y="8" width="11" height="7" rx="1.5" fill="currentColor" opacity=".55"/><rect x="4" y="17" width="11" height="7" rx="1.5" fill="currentColor" opacity=".55"/><rect x="17" y="17" width="11" height="7" rx="1.5" fill="currentColor"/>'
   }
 ];
