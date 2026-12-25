@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Minesweeper</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2310161d'/><circle cx='16' cy='16' r='6' fill='%23e2e8f0'/><path d='M16 4v4M16 24v4M4 16h4M24 16h4M7.5 7.5l3 3M21.5 21.5l3 3M24.5 7.5l-3 3M10.5 21.5l-3 3' stroke='%23f87171' stroke-width='2.4' stroke-linecap='round'/></svg>">
+<style>
+  :root {
+    --bg: #10161d;
+    --panel: #161d26;
+    --line: #1f2937;
+    --text: #e2e8f0;
+    --dim: #94a3b8;
+    --accent: #22c55e;
+    --gold: #fbbf24;
+    --cell: #232d3b;
+    --rev: #1a222d;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .app {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) calc(env(safe-area-inset-right, 0px) + 12px) calc(env(safe-area-inset-bottom, 0px) + 10px) calc(env(safe-area-inset-left, 0px) + 12px);
+  }
+  .hud {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 2px 10px;
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 20;
+  }
+  .brand { font-weight: 800; font-size: 19px; letter-spacing: .5px; color: var(--gold); margin-right: auto; }
+  .box {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 4px 12px;
+    text-align: center;
+    min-width: 64px;
+  }
+  .box .lbl { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); }
+  .box .val { display: block; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .icon-btn {
+    width: 40px; height: 40px;
+    display: grid; place-items: center;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--dim);
+    cursor: pointer;
+  }
+  .icon-btn:hover { color: var(--text); }
+  .icon-btn:active { transform: scale(.94); }
+  .icon-btn.on { color: var(--gold); border-color: var(--gold); background: rgba(251, 191, 36, .12); }
+  .icon-btn svg { width: 19px; height: 19px; }
+  .stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .wrap { position: relative; width: min(100%, 440px); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(9, 1fr);
+    gap: 4px;
+    width: 100%;
+    aspect-ratio: 1;
+    position: relative;
+    z-index: 1;
+  }
+  .cell {
+    position: relative;
+    background: var(--cell);
+    border: 1px solid rgba(148, 163, 184, .12);
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: clamp(15px, 4.6vw, 24px);
+    cursor: pointer;
+    color: transparent;
+    transition: background .12s ease;
+    padding: 0;
+    font-family: inherit;
+  }
+  .cell:hover:not(.rev) { background: #2a3648; }
+  .cell.rev {
+    background: var(--rev);
+    border-color: transparent;
+    cursor: default;
+    animation: pop .16s ease both;
+    animation-delay: var(--d, 0ms);
+  }
+  .cell.cur { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .cell.boom { background: #7f1d1d !important; animation: boom .3s ease; }
+  @keyframes pop { from { transform: scale(.55); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes boom { 30% { transform: scale(1.25); } }
+  .cell .n { line-height: 1; }
+  .n1 { color: #60a5fa; } .n2 { color: #4ade80; } .n3 { color: #f87171; }
+  .n4 { color: #c084fc; } .n5 { color: #fbbf24; } .n6 { color: #2dd4bf; }
+  .n7 { color: #e2e8f0; } .n8 { color: #94a3b8; }
+  .cell svg { width: 68%; height: 68%; pointer-events: none; }
+  .cell .wrong { position: absolute; inset: 0; display: grid; place-items: center; color: #f87171; font-weight: 900; font-size: clamp(16px, 5vw, 26px); }
+  #fx {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    pointer-events: none;
+    width: 100%;
+    height: 100%;
+  }
+  /* controls under the board */
+  .controls {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    padding-top: 14px;
+    position: relative;
+    z-index: 5;
+  }
+  .ctrl {
+    min-height: 46px;
+    padding: 0 20px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--dim);
+    font-size: 15px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ctrl svg { width: 18px; height: 18px; }
+  .ctrl.on { color: var(--gold); border-color: var(--gold); background: rgba(251, 191, 36, .1); }
+  .ctrl:active { transform: scale(.97); }
+  .hint { text-align: center; padding-top: 10px; font-size: 12px; color: var(--dim); opacity: .75; position: relative; z-index: 5; }
+  /* overlays */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: rgba(16, 22, 29, .9);
+    z-index: 10;
+    transition: opacity .18s ease;
+  }
+  .overlay[hidden] { display: none; }
+  .panel { text-align: center; padding: 20px; max-width: 320px; }
+  .logo { display: flex; justify-content: center; margin-bottom: 12px; }
+  .logo svg { width: 64px; height: 64px; }
+  h1 { font-size: 30px; font-weight: 800; }
+  .sub { color: var(--dim); font-size: 14px; margin: 6px 0 16px; }
+  .sub b { color: var(--gold); font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+  .btn {
+    min-height: 46px;
+    padding: 0 26px;
+    border-radius: 12px;
+    border: none;
+    background: var(--accent);
+    color: #052e16;
+    font-size: 16px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .btn:active { transform: scale(.97); }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--dim); }
+  .btn.ghost:hover { color: var(--text); border-color: var(--dim); }
+  .kicker { margin-top: 14px; font-size: 12px; color: var(--dim); opacity: .8; }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hud">
+    <span class="brand">Minesweeper</span>
+    <div class="box"><span class="lbl">Flags</span><span class="val" id="flags">10</span></div>
+    <div class="box"><span class="lbl">Time</span><span class="val" id="time">0</span></div>
+    <button class="icon-btn" id="muteBtn" aria-label="Sound">
+      <svg id="icoSound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18 6a8.5 8.5 0 0 1 0 12"/></svg>
+      <svg id="icoMute" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>
+    </button>
+    <button class="icon-btn" id="pauseBtn" aria-label="Pause">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+    </button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="wrap" id="wrap">
+      <div class="grid" id="grid" role="grid" aria-label="Minefield"></div>
+      <canvas id="fx"></canvas>
+      <div class="controls">
+        <button class="ctrl" id="flagMode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4"/><path d="M6 5h11l-3.4 4L17 13H6z" fill="currentColor" stroke="none"/></svg>
+          Flag
+        </button>
+        <button class="ctrl" id="newBtn">New game</button>
+      </div>
+      <div class="hint" id="hint">Tap reveal · hold to flag</div>
+    </div>
+
+    <div class="overlay" id="titleScreen">
+      <div class="panel">
+        <div class="logo">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <circle cx="16" cy="16" r="7" fill="#e2e8f0"/>
+            <path d="M16 3v5M16 24v5M3 16h5M24 16h5M7 7l3.6 3.6M21.4 21.4L25 25M25 7l-3.6 3.6M10.6 21.4L7 25" stroke="#f87171" stroke-width="2.6" stroke-linecap="round"/>
+            <circle cx="13.5" cy="13.5" r="2" fill="#0b1220"/>
+          </svg>
+        </div>
+        <div class="sub">Best <b id="bestTitle">—</b></div>
+        <div class="row"><button class="btn" id="playBtn">Play</button></div>
+        <div class="kicker">9×9 · 10 mines · first tap is safe</div>
+      </div>
+    </div>
+
+    <div class="overlay" id="pauseScreen" hidden>
+      <div class="panel">
+        <h1>Paused</h1>
+        <div class="row" style="margin-top:14px">
+          <button class="btn" id="resumeBtn">Resume</button>
+          <button class="btn ghost" id="pauseNewBtn">New game</button>
+          <button class="btn ghost" id="pauseTitleBtn">Title</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="winScreen" hidden>
+      <div class="panel">
+        <h1 style="color:var(--accent)">Cleared</h1>
+        <div class="sub">Time <b id="winTime">0</b>s · Best <b id="winBest">0</b>s</div>
+        <div class="row">
+          <button class="btn" id="winNewBtn">New game</button>
+          <button class="btn ghost" id="winTitleBtn">Title</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="overScreen" hidden>
+      <div class="panel">
+        <h1>Game over</h1>
+        <div class="sub">Mine hit at <b id="overTime">0</b>s</div>
+        <div class="row">
+          <button class="btn" id="againBtn">New game</button>
+          <button class="btn ghost" id="overTitleBtn">Title</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+'use strict';
+
+/* ---------- storage ---------- */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+const BEST_KEY = 'minesweeper.best';
+const MUTED_KEY = 'minesweeper.muted';
+
+/* ---------- audio ---------- */
+const Sfx = (function () {
+  let ctx = null, master = null;
+  let muted = store.get(MUTED_KEY, '0') === '1';
+  function ensure() {
+    if (ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = muted ? 0 : 0.75;
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -8; lim.knee.value = 8; lim.ratio.value = 12;
+    lim.attack.value = 0.003; lim.release.value = 0.15;
+    master.connect(lim); lim.connect(ctx.destination);
+  }
+  function unlock() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); }
+  function tone(f0, dur, type, vol, f1) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + dur + 0.03);
+  }
+  function noise(dur, freq, vol, q) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    const len = Math.max(1, (dur * ctx.sampleRate) | 0);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = q || 1;
+    const g = ctx.createGain(); g.gain.value = vol;
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(t);
+  }
+  return {
+    unlock,
+    isMuted() { return muted; },
+    toggle() {
+      muted = !muted;
+      store.set(MUTED_KEY, muted ? '1' : '0');
+      if (master) master.gain.value = muted ? 0 : 0.75;
+      return muted;
+    },
+    click() { tone(660, 0.05, 'square', 0.1, 880); },
+    reveal(depth) { tone(430 - Math.min(depth, 6) * 24, 0.05, 'sine', 0.1); },
+    flag() { tone(520, 0.07, 'triangle', 0.16, 660); },
+    unflag() { tone(660, 0.06, 'triangle', 0.14, 500); },
+    boom() { noise(0.5, 180, 0.5, 0.5); tone(120, 0.4, 'sawtooth', 0.24, 40); },
+    win() { [0, 4, 7, 12, 16].forEach((s, i) => setTimeout(() => tone(262 * Math.pow(2, s / 12), 0.2, 'triangle', 0.22), i * 90)); },
+    pause() { tone(440, 0.07, 'sine', 0.14, 300); }
+  };
+})();
+
+/* ---------- helpers ---------- */
+const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $ = id => document.getElementById(id);
+
+/* neighbors of index i on a 9x9 board — pure, tested */
+function n(i) {
+  const r = (i / 9) | 0, c = i % 9, out = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    const nr = r + dr, nc = c + dc;
+    if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9) out.push(nr * 9 + nc);
+  }
+  return out;
+}
+
+/* place mines avoiding the 3x3 around first tap — pure-ish, tested */
+function placeMines(first, count, rng) {
+  rng = rng || Math.random;
+  const banned = new Set(n(first));
+  banned.add(first);
+  const pool = [];
+  for (let i = 0; i < 81; i++) if (!banned.has(i)) pool.push(i);
+  const mines = new Set();
+  while (mines.size < count && pool.length) {
+    const k = (rng() * pool.length) | 0;
+    mines.add(pool[k]);
+    pool.splice(k, 1);
+  }
+  return mines;
+}
+
+const MINE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6.5" fill="#e2e8f0"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.6 4.6l2.9 2.9M16.5 16.5l2.9 2.9M19.4 4.6l-2.9 2.9M7.5 16.5l-2.9 2.9" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round"/><circle cx="10" cy="10" r="1.8" fill="#0b1220"/></svg>';
+const FLAG_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 22V3" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/><path d="M7.5 4h10l-3.2 4 3.2 4h-10z" fill="#fbbf24"/></svg>';
+
+/* ---------- board ---------- */
+const grid = $('grid');
+const cells = [];
+let mine = new Array(81).fill(false);
+let num = new Array(81).fill(0);
+let rev = new Array(81).fill(false);
+let flag = new Array(81).fill(false);
+let placed = false;
+let revCount = 0, flagsUsed = 0;
+let state = 'title';          // title | play | pause | dying | win | over
+let seconds = 0;
+let best = Number(store.get(BEST_KEY, '0')) || 0;
+let flagMode = false;
+let curIdx = -1;
+let dyingT = 0;
+
+for (let i = 0; i < 81; i++) {
+  const b = document.createElement('button');
+  b.className = 'cell';
+  b.dataset.i = i;
+  b.setAttribute('role', 'gridcell');
+  b.setAttribute('aria-label', 'Cell ' + (i + 1));
+  grid.appendChild(b);
+  cells.push(b);
+}
+
+function neighborsOf(i) { return n(i); }
+
+function computeNums() {
+  for (let i = 0; i < 81; i++) {
+    if (mine[i]) { num[i] = -1; continue; }
+    let c = 0;
+    for (const j of n(i)) if (mine[j]) c++;
+    num[i] = c;
+  }
+}
+
+function plantVisual(i) {
+  const c = cells[i];
+  c.classList.add('rev');
+  if (mine[i]) c.innerHTML = MINE_SVG;
+  else if (num[i] > 0) c.innerHTML = `<span class="n n${num[i]}">${num[i]}</span>`;
+}
+
+function floodReveal(start) {
+  // returns array of [index, depth] revealed
+  const out = [];
+  const seen = new Set([start]);
+  const stack = [[start, 0]];
+  while (stack.length) {
+    const [i, depth] = stack.pop();
+    if (rev[i] || flag[i]) continue;
+    rev[i] = true;
+    revCount++;
+    out.push([i, depth]);
+    if (num[i] === 0) {
+      for (const j of n(i)) {
+        if (!seen.has(j) && !rev[j] && !flag[j] && !mine[j]) { seen.add(j); stack.push([j, depth + 1]); }
+      }
+    }
+  }
+  return out;
+}
+
+function reveal(i, viaKeyboard) {
+  if (state !== 'play' || rev[i] || flag[i]) return;
+  if (!placed) {
+    placed = true;
+    mine = Array.from(placeMines(i, 10));
+    computeNums();
+  }
+  if (mine[i]) { hitMine(i); return; }
+  // (numbered reveal below)
+  const cellsRev = floodReveal(i);
+  const maxD = Math.min(240, cellsRev.length * 8);
+  for (const [idx, depth] of cellsRev) {
+    plantVisual(idx);
+    cells[idx].style.setProperty('--d', Math.min(maxD, depth * 34) + 'ms');
+  }
+  Sfx.reveal(cellsRev.length > 6 ? 0 : 1);
+  if (revCount === 71) winGame();
+}
+
+function toggleFlag(i) {
+  if (state !== 'play' || rev[i]) return;
+  flag[i] = !flag[i];
+  flagsUsed += flag[i] ? 1 : -1;
+  cells[i].innerHTML = flag[i] ? FLAG_SVG : '';
+  $('flags').textContent = 10 - flagsUsed;
+  flag[i] ? Sfx.flag() : Sfx.unflag();
+}
+
+function hitMine(i) {
+  state = 'dying';
+  dyingT = RM ? 0.25 : 0.85;
+  cells[i].classList.add('boom');
+  for (let k = 0; k < 81; k++) {
+    if (mine[k] && !flag[k]) plantVisual(k);
+    if (flag[k] && !mine[k] && !rev[k]) {
+      const x = document.createElement('span');
+      x.className = 'wrong'; x.textContent = '✕';
+      cells[k].appendChild(x);
+    }
+  }
+  Sfx.boom();
+  if (!RM) shake = 10;
+  burstAtCell(i, '#f87171', 26);
+  $('overTime').textContent = Math.floor(seconds);
+}
+
+function winGame() {
+  state = 'win';
+  const t = Math.floor(seconds);
+  for (let k = 0; k < 81; k++) if (mine[k] && !flag[k]) { flag[k] = true; flagsUsed++; cells[k].innerHTML = FLAG_SVG; }
+  $('flags').textContent = 10 - flagsUsed;
+  if (!best || t < best) { best = t; store.set(BEST_KEY, String(best)); }
+  $('winTime').textContent = t;
+  $('winBest').textContent = best;
+  confetti();
+  Sfx.win();
+  setTimeout(() => { if (state === 'win') show('winScreen'); }, RM ? 100 : 550);
+}
+
+function reset() {
+  mine = new Array(81).fill(false);
+  num = new Array(81).fill(0);
+  rev = new Array(81).fill(false);
+  flag = new Array(81).fill(false);
+  placed = false;
+  revCount = 0; flagsUsed = 0;
+  seconds = 0; dyingT = 0;
+  shake = 0;
+  parts = [];
+  flagMode = false;
+  $('flagMode').classList.remove('on');
+  $('flags').textContent = '10';
+  $('time').textContent = '0';
+  curIdx = 40;
+  for (let i = 0; i < 81; i++) {
+    cells[i].className = 'cell';
+    cells[i].innerHTML = '';
+    cells[i].style.removeProperty('--d');
+  }
+  updateCursor();
+}
+
+/* ---------- overlays / state ---------- */
+const screens = { title: 'titleScreen', pause: 'pauseScreen', win: 'winScreen', over: 'overScreen' };
+function hideAll() { for (const id of Object.values(screens)) $(id).hidden = true; }
+function show(id) { hideAll(); $(id).hidden = false; }
+
+function setState(s) {
+  state = s;
+  if (s === 'title') { show('titleScreen'); $('bestTitle').textContent = best ? best + 's' : '—'; }
+  else if (s === 'play') hideAll();
+  else if (s === 'pause') show('pauseScreen');
+  else if (s === 'win') show('winScreen');
+  else if (s === 'over') show('overScreen');
+}
+
+function newGame() { reset(); setState('play'); }
+
+/* ---------- fx canvas (particles) ---------- */
+const fx = $('fx'), fxc = fx.getContext('2d');
+const wrap = $('wrap');
+let parts = [];
+let shake = 0;
+
+function sizeFx() {
+  const r = $('wrap').getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  fx.width = Math.max(1, Math.round(r.width * dpr));
+  fx.height = Math.max(1, Math.round(r.height * dpr));
+  fx.style.width = r.width + 'px';
+  fx.style.height = r.height + 'px';
+  fx._w = r.width; fx._h = r.height; fx._dpr = dpr;
+}
+window.addEventListener('resize', sizeFx);
+
+function cellCenter(i) {
+  const r = cells[i].getBoundingClientRect();
+  const w = $('wrap').getBoundingClientRect();
+  return { x: r.left - w.left + r.width / 2, y: r.top - w.top + r.height / 2 };
+}
+
+function burstAtCell(i, color, count) {
+  if (RM) count = Math.min(count, 6);
+  const { x, y } = cellCenter(i);
+  for (let k = 0; k < count; k++) {
+    const a = Math.random() * Math.PI * 2;
+    const sp = 50 + Math.random() * 170;
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: 1.4 + Math.random(), color, size: 2.5 + Math.random() * 3.5, kind: 'dot' });
+  }
+}
+
+function confetti() {
+  if (RM) return;
+  const colors = ['#22c55e', '#fbbf24', '#34d399', '#f87171', '#60a5fa'];
+  for (let i = 0; i < 80; i++) {
+    parts.push({
+      x: Math.random() * fx._w, y: -10 - Math.random() * 50,
+      vx: (Math.random() - .5) * 60, vy: 60 + Math.random() * 150,
+      rot: Math.random() * Math.PI, vr: (Math.random() - .5) * 9,
+      life: 1, decay: 0.55 + Math.random() * 0.4,
+      color: colors[i % colors.length], size: 5 + Math.random() * 4, kind: 'confetti'
+    });
+  }
+}
+
+function drawFx(dt) {
+  const d = fx._dpr || 1;
+  fxc.setTransform(d, 0, 0, d, 0, 0);
+  fxc.clearRect(0, 0, fx._w || 0, fx._h || 0);
+  for (const p of parts) {
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vy += 400 * dt;
+    p.life -= p.decay * dt;
+    fxc.globalAlpha = Math.max(0, Math.min(1, p.life));
+    fxc.fillStyle = p.color;
+    if (p.kind === 'confetti') {
+      fxc.save();
+      fxc.translate(p.x, p.y); fxc.rotate((p.rot || 0) + (p.vr || 0) * p.y * 0.01);
+      fxc.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 1.4);
+      fxc.restore();
+    } else {
+      fxc.beginPath(); fxc.arc(p.x, p.y, p.size, 0, Math.PI * 2); fxc.fill();
+    }
+  }
+  fxc.globalAlpha = 1;
+  parts = parts.filter(p => p.life > 0 && p.y < (fx._h || 0) + 30);
+}
+
+/* ---------- input ---------- */
+function updateCursor() {
+  cells.forEach((c, i) => c.classList.toggle('cur', i === curIdx && state === 'play'));
+}
+
+let pressTimer = null, pressIdx = -1, longFired = false;
+
+grid.addEventListener('pointerdown', e => {
+  const cell = e.target.closest('.cell');
+  if (!cell || state !== 'play') return;
+  const i = +cell.dataset.i;
+  Sfx.unlock();
+  if (curIdx !== i) { curIdx = i; updateCursor(); }
+  if (e.button === 2) { toggleFlag(i); return; }   // desktop right-click
+  if (flagMode) { toggleFlag(i); return; }
+  longFired = false;
+  pressIdx = i;
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => {
+    longFired = true;
+    toggleFlag(i);
+    if (navigator.vibrate) navigator.vibrate(15);
+  }, 450);
+});
+function endPress() { clearTimeout(pressTimer); pressTimer = null; }
+grid.addEventListener('pointerup', endPress);
+grid.addEventListener('pointercancel', endPress);
+grid.addEventListener('pointerleave', endPress);
+
+grid.addEventListener('click', e => {
+  const cell = e.target.closest('.cell');
+  if (!cell || state !== 'play') return;
+  if (longFired) { longFired = false; return; }
+  reveal(+cell.dataset.i);
+});
+
+const KEYMAP = { ArrowUp: -9, ArrowDown: 9, ArrowLeft: -1, ArrowRight: 1 };
+document.addEventListener('keydown', e => {
+  Sfx.unlock();
+  if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+    e.preventDefault();
+    if (state === 'play') { Sfx.click(); setState('pause'); updateCursor(); }
+    else if (state === 'pause') { Sfx.click(); setState('play'); updateCursor(); }
+    return;
+  }
+  if (state !== 'play') {
+    if ((e.key === 'Enter' || e.key === ' ') && state === 'title' && !(e.target.closest && e.target.closest('button'))) { e.preventDefault(); Sfx.click(); newGame(); }
+    return;
+  }
+  if (KEYMAP[e.key] !== undefined) {
+    e.preventDefault();
+    if (curIdx < 0) curIdx = 40;
+    const delta = KEYMAP[e.key];
+    let next = curIdx + delta;
+    if (delta === -1 && curIdx % 9 === 0) next = curIdx;        // edge wrap guard
+    if (delta === 1 && curIdx % 9 === 8) next = curIdx;
+    if (delta === -9 && curIdx < 9) next = curIdx;
+    if (delta === 9 && curIdx > 71) next = curIdx;
+    curIdx = clampIdx(next);
+    updateCursor();
+    return;
+  }
+  if (e.key === 'f' || e.key === 'F') { e.preventDefault(); if (curIdx >= 0) toggleFlag(curIdx); return; }
+  if (e.key === ' ' || e.key === 'Enter') {
+    if (e.target.closest && e.target.closest('button')) return;
+    e.preventDefault();
+    if (curIdx >= 0) reveal(curIdx, true);
+  }
+});
+function clampIdx(i) { return Math.max(0, Math.min(80, i)); }
+
+$('flagMode').addEventListener('click', () => {
+  Sfx.unlock(); Sfx.click();
+  flagMode = !flagMode;
+  $('flagMode').classList.toggle('on', flagMode);
+});
+$('newBtn').addEventListener('click', () => { Sfx.unlock(); Sfx.click(); newGame(); });
+$('playBtn').addEventListener('click', () => { Sfx.unlock(); Sfx.click(); newGame(); });
+$('resumeBtn').addEventListener('click', () => { Sfx.click(); setState('play'); updateCursor(); });
+$('pauseNewBtn').addEventListener('click', () => { Sfx.click(); newGame(); });
+$('pauseTitleBtn').addEventListener('click', () => { Sfx.click(); setState('title'); });
+$('winNewBtn').addEventListener('click', () => { Sfx.click(); newGame(); });
+$('winTitleBtn').addEventListener('click', () => { Sfx.click(); setState('title'); });
+$('againBtn').addEventListener('click', () => { Sfx.click(); newGame(); });
+$('overTitleBtn').addEventListener('click', () => { Sfx.click(); setState('title'); });
+$('pauseBtn').addEventListener('click', () => {
+  Sfx.unlock(); Sfx.click();
+  if (state === 'play') { setState('pause'); updateCursor(); }
+  else if (state === 'pause') { setState('play'); updateCursor(); }
+});
+$('muteBtn').addEventListener('click', () => {
+  Sfx.unlock(); Sfx.click();
+  const m = Sfx.toggle();
+  $('icoSound').hidden = m; $('icoMute').hidden = !m;
+});
+if (Sfx.isMuted()) { $('icoSound').hidden = true; $('icoMute').hidden = false; }
+
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') { setState('pause'); updateCursor(); } });
+window.addEventListener('blur', () => { if (state === 'play') { setState('pause'); updateCursor(); } });
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+
+/* ---------- main loop ---------- */
+let last = 0;
+function frame(ts) {
+  const dt = Math.min(0.05, (ts - last) / 1000 || 0);
+  last = ts;
+  if (state === 'play') {
+    seconds = Math.min(999, seconds + dt);
+    $('time').textContent = Math.floor(seconds);
+  }
+  if (state === 'dying') {
+    dyingT -= dt;
+    if (dyingT <= 0) { setState('over'); }
+  }
+  if (shake > 0) {
+    shake = Math.max(0, shake - dt * 30);
+    wrap.style.transform = `translate(${((Math.random() - .5) * shake).toFixed(1)}px, ${((Math.random() - .5) * shake).toFixed(1)}px)`;
+  } else if (wrap.style.transform) {
+    wrap.style.transform = '';
+  }
+  drawFx(dt);
+  requestAnimationFrame(frame);
+}
+
+/* boot */
+sizeFx();
+reset();
+setState('title');
+requestAnimationFrame(frame);
+
+if (typeof globalThis !== 'undefined') globalThis.__mine = { n, placeMines };
+</script>
+</body>
+</html>
