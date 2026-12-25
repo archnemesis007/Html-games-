@@ -52,5 +52,11 @@ const GAMES = [
     title: 'Memory Flip',
     file: 'memory-flip.html',
     icon: '<rect x="4" y="9" width="11" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.5"/><rect x="17" y="8" width="11" height="16" rx="2.5" fill="currentColor"/>'
+  },
+  {
+    id: 'tetris',
+    title: 'Tetris',
+    file: 'tetris.html',
+    icon: '<rect x="5" y="5" width="8" height="8" rx="1.5" fill="currentColor"/><rect x="5" y="15" width="8" height="8" rx="1.5" fill="currentColor"/><rect x="15" y="15" width="8" height="8" rx="1.5" fill="currentColor"/><rect x="25" y="15" width="8" height="8" rx="1.5" fill="currentColor" opacity=".55"/>'
   }
 ];
