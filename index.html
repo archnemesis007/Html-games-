@@ -171,18 +171,182 @@ body {
   background: var(--panel);
 }
 
+/* ---------- Fake ads (parody placeholders — fully offline, no real ads) ---------- */
+
+body.ad-on .app { padding-bottom: 96px; } /* room for the banner */
+
+.ad-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(10px, env(safe-area-inset-bottom));
+  width: min(94vw, 640px);
+  z-index: 5;
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: linear-gradient(100deg, #7c3aed 0%, #db2777 55%, #f59e0b 100%);
+  color: #fff;
+  box-shadow: 0 14px 34px -12px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.ad-badge {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  background: #facc15;
+  color: #111;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.ad-close {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ad-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.ad-text { flex: 1; min-width: 0; }
+
+.ad-name {
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-tag {
+  font-size: 12px;
+  opacity: 0.92;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ad-meta {
+  font-size: 11px;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+
+.ad-install {
+  flex: none;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: #22c55e;
+  color: #052e16;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  box-shadow: 0 4px 0 #15803d;
+}
+
+.ad-install:active { transform: translateY(2px); box-shadow: 0 2px 0 #15803d; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ad-install { animation: ad-pulse 1.6s ease-in-out infinite; }
+  @keyframes ad-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.06); }
+  }
+}
+
+.ad-card {
+  background: linear-gradient(150deg, #7c3aed, #db2777 60%, #f59e0b);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #fff;
+  position: relative;
+  gap: 8px;
+}
+
+.ad-card .ad-badge { position: static; align-self: flex-start; }
+
+.ad-card-name {
+  font-size: 14px;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.ad-card-stars { font-size: 12px; opacity: 0.9; }
+
+.ad-card-install {
+  font-size: 12px;
+  font-weight: 900;
+  background: #22c55e;
+  color: #052e16;
+  padding: 5px 12px;
+  border-radius: 8px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(96px, env(safe-area-inset-bottom));
+  z-index: 20;
+  max-width: 88vw;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.7);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { transition-duration: 0.01ms !important; }
 }
 </style>
 </head>
-<body>
+<body class="ad-on">
 <div class="app">
   <header class="hud">
     <span class="brand">Games</span>
   </header>
   <div class="grid" id="grid"></div>
 </div>
+
+<div class="ad-banner" id="adBanner" role="complementary" aria-label="Fake advertisement">
+  <span class="ad-badge">AD · fake</span>
+  <button class="ad-close" id="adClose" aria-label="Close ad">×</button>
+  <div class="ad-body">
+    <div class="ad-text">
+      <div class="ad-name" id="adName"></div>
+      <div class="ad-tag" id="adTag"></div>
+      <div class="ad-meta" id="adMeta"></div>
+    </div>
+    <button class="ad-install" id="adInstall">INSTALL FREE!</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
 
 <div class="play" id="play" hidden>
   <div class="topbar">
@@ -211,6 +375,59 @@ body {
 
   let currentId = null;
 
+  /* ---------- Fake ads (parody placeholders — no network, no real ads) ---------- */
+
+  const FAKE_ADS = [
+    { name: 'Stickman Tower Defense 3D', tag: "You won't believe what happens next!", stars: '★★★★★', dl: '50M+' },
+    { name: 'Brain Test: IQ 9999', tag: 'Only 1% can beat level 3!', stars: '★★★★★', dl: '10M+' },
+    { name: 'Sniper Fury: Zombie Hunter', tag: 'The #1 game of 2026!', stars: '★★★★☆', dl: '100M+' },
+    { name: 'Bubble Shooter Mania', tag: 'Doctors hate this game!', stars: '★★★★★', dl: '25M+' },
+    { name: 'Car Racing 3D: Highway Drift', tag: 'Play FREE — no Wi-Fi needed!', stars: '★★★★☆', dl: '75M+' },
+    { name: 'Makeover Salon: Fashion Star', tag: 'Rated 4.9★ by everyone!', stars: '★★★★★', dl: '10M+' },
+    { name: 'Puzzle Quest: Candy Mania', tag: "Install now — it's FREE!", stars: '★★★★★', dl: '30M+' },
+    { name: 'Farm Heroes: Harvest Moon', tag: 'Your farm misses you!', stars: '★★★★☆', dl: '20M+' }
+  ];
+
+  const toastEl = document.getElementById('toast');
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
+  }
+
+  function fakeAdToast() {
+    toast('Fake ad — no games were installed 😄');
+  }
+
+  function makeSponsoredCard(ad) {
+    const card = document.createElement('button');
+    card.className = 'card ad-card';
+    card.setAttribute('aria-label', 'Fake ad: ' + ad.name);
+
+    const badge = document.createElement('span');
+    badge.className = 'ad-badge';
+    badge.textContent = 'AD · fake';
+
+    const name = document.createElement('span');
+    name.className = 'ad-card-name';
+    name.textContent = ad.name;
+
+    const stars = document.createElement('span');
+    stars.className = 'ad-card-stars';
+    stars.textContent = ad.stars + ' · ' + ad.dl;
+
+    const install = document.createElement('span');
+    install.className = 'ad-card-install';
+    install.textContent = 'INSTALL FREE!';
+
+    card.append(badge, name, stars, install);
+    card.addEventListener('click', fakeAdToast);
+    return card;
+  }
+
+  let realCount = 0;
   for (const g of GAMES) {
     const card = document.createElement('button');
     card.className = 'card';
@@ -228,7 +445,35 @@ body {
     card.appendChild(label);
     card.addEventListener('click', () => open(g.id));
     grid.appendChild(card);
+
+    realCount++;
+    if (realCount === 3) grid.appendChild(makeSponsoredCard(FAKE_ADS[0]));
+    if (realCount === 6) grid.appendChild(makeSponsoredCard(FAKE_ADS[1]));
   }
+
+  /* Rotating banner ad */
+  const adBanner = document.getElementById('adBanner');
+  const adName = document.getElementById('adName');
+  const adTag = document.getElementById('adTag');
+  const adMeta = document.getElementById('adMeta');
+  let adIndex = 0;
+  function renderAd() {
+    const ad = FAKE_ADS[adIndex % FAKE_ADS.length];
+    adName.textContent = ad.name;
+    adTag.textContent = ad.tag;
+    adMeta.textContent = ad.stars + ' · ' + ad.dl + ' downloads';
+    adIndex++;
+  }
+  renderAd();
+  const adTimer = setInterval(renderAd, 8000);
+
+  document.getElementById('adInstall').addEventListener('click', fakeAdToast);
+  document.getElementById('adClose').addEventListener('click', () => {
+    adBanner.hidden = true;
+    document.body.classList.remove('ad-on');
+    clearInterval(adTimer);
+    toast('Ad closed. It was fake anyway 😄');
+  });
 
   function open(id) {
     const g = GAMES.find(x => x.id === id);
