@@ -99,6 +99,15 @@ body {
   color: var(--accent);
 }
 
+.card-logo-img {
+  display: block;
+  width: 76px;
+  height: 76px;
+  border-radius: 20px;
+  object-fit: cover;
+  box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.8);
+}
+
 .card-label {
   font-size: 15px;
   font-weight: 700;
@@ -216,9 +225,17 @@ body {
     card.className = 'card';
     card.setAttribute('aria-label', g.title);
 
-    const ico = document.createElement('span');
-    ico.className = 'card-ico';
-    ico.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true">' + (g.icon || DEFAULT_ICON) + '</svg>';
+    let ico;
+    if (g.logo) {
+      ico = document.createElement('img');
+      ico.className = 'card-logo-img';
+      ico.src = g.logo;
+      ico.alt = '';
+    } else {
+      ico = document.createElement('span');
+      ico.className = 'card-ico';
+      ico.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true">' + (g.icon || DEFAULT_ICON) + '</svg>';
+    }
 
     const label = document.createElement('span');
     label.className = 'card-label';
