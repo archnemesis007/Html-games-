@@ -387,6 +387,8 @@ let lock = false;
 let moves = 0, streak = 0;
 let state = 'title';       // title | play | pause | win
 let seconds = 0;
+let started = false;       // timer runs from the first flip
+let gen = 0;               // bumped on reset; stale flip timeouts check it
 let best = Number(store.get(BEST_KEY, '0')) || 0;
 let curIdx = 0;
 
@@ -408,12 +410,14 @@ function paintCard(i) {
 }
 
 function reset() {
+  gen++;
   deck = shuffleDeck();
   up = [];
   matched = new Set();
   lock = false;
   moves = 0; streak = 0;
   seconds = 0;
+  started = false;
   curIdx = 0;
   $('moves').textContent = '0';
   $('time').textContent = '0';
@@ -433,6 +437,7 @@ function updateCursor() {
 function flip(i) {
   if (state !== 'play' || lock) return;
   if (matched.has(i) || up.includes(i)) return;
+  started = true;
   Sfx.flip();
   cards[i].classList.add('up');
   up.push(i);
@@ -445,9 +450,11 @@ function flip(i) {
   lock = true;
 
   const [a, b] = up;
+  const g = gen;
   if (deck[a] === deck[b]) {
     streak++;
     setTimeout(() => {
+      if (g !== gen) return;   // game was restarted — drop stale effects
       matched.add(a); matched.add(b);
       cards[a].classList.add('matched');
       cards[b].classList.add('matched');
@@ -460,10 +467,12 @@ function flip(i) {
   } else {
     streak = 0;
     setTimeout(() => {
+      if (g !== gen) return;   // game was restarted — drop stale effects
       cards[a].classList.add('wrong');
       cards[b].classList.add('wrong');
       Sfx.miss();
       setTimeout(() => {
+        if (g !== gen) return;
         cards[a].classList.remove('up', 'wrong');
         cards[b].classList.remove('up', 'wrong');
         up = [];
@@ -647,7 +656,7 @@ let last = 0;
 function frame(ts) {
   const dt = Math.min(0.05, (ts - last) / 1000 || 0);
   last = ts;
-  if (state === 'play') {
+  if (state === 'play' && started) {
     seconds += dt;
     $('time').textContent = Math.floor(seconds);
   }

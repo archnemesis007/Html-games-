@@ -770,6 +770,9 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
     function sched() {
       if (!ctx) return;
+      // Resync if the audio clock jumped ahead (tab hidden / ctx suspended):
+      // without this the loop schedules thousands of stale notes at once.
+      if (nextTime < ctx.currentTime - 0.25) nextTime = ctx.currentTime + 0.05;
       while (nextTime < ctx.currentTime + 0.15) {
         playStep(step, nextTime);
         nextTime += STEP_DUR;

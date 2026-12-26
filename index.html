@@ -240,6 +240,9 @@ body {
     f.src = g.file;
     f.title = g.title;
     f.setAttribute('allow', 'autoplay');
+    // Give keyboard focus to the game as soon as it loads, so arrows/space
+    // work immediately on desktop (previously focus stayed on Back button).
+    f.addEventListener('load', () => { try { f.contentWindow.focus(); } catch (e) {} });
     frameWrap.replaceChildren(f);
     playTitle.textContent = g.title;
     play.hidden = false;

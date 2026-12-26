@@ -466,6 +466,7 @@ function resetLock() {
 function softDrop() {
   if (!collides(grid, cur.m, cur.x, cur.y + 1)) {
     cur.y++; score += 1; syncScore(); Sfx.soft(); gravT = 0;
+    lockResets = 0;
   } else {
     locking = true;
   }
@@ -578,7 +579,7 @@ function spawnNext() {
 }
 function stepGravity() {
   if (!collides(grid, cur.m, cur.x, cur.y + 1)) {
-    cur.y++; locking = false; lockT = 0;
+    cur.y++; locking = false; lockT = 0; lockResets = 0;
   } else {
     locking = true;
   }

@@ -759,8 +759,9 @@ function update(dt) {
   for (const g of ghosts) g.t = Math.min(1, g.t + dt * (RM ? 20 : 8.5));
   ghosts = ghosts.filter(g => g.t < 1);
 
-  // move lock
-  if (moveLock > 0) {
+  // move lock — frozen while paused/on title so afterMove() (spawn + win/over
+  // checks) can never fire behind an overlay and corrupt the board state
+  if (moveLock > 0 && state === 'play') {
     const was = moveLock;
     moveLock = Math.max(0, moveLock - dt);
     if (was > 0 && moveLock === 0) {

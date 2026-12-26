@@ -468,6 +468,7 @@ function reveal(i, viaKeyboard) {
 
 function toggleFlag(i) {
   if (state !== 'play' || rev[i]) return;
+  if (!flag[i] && flagsUsed >= 10) return;   // flags are limited to the mine count
   flag[i] = !flag[i];
   flagsUsed += flag[i] ? 1 : -1;
   cells[i].innerHTML = flag[i] ? FLAG_SVG : '';
@@ -507,6 +508,7 @@ function winGame() {
 }
 
 function reset() {
+  endPress();
   mine = new Array(81).fill(false);
   num = new Array(81).fill(0);
   rev = new Array(81).fill(false);
@@ -620,7 +622,7 @@ function updateCursor() {
   cells.forEach((c, i) => c.classList.toggle('cur', i === curIdx && state === 'play'));
 }
 
-let pressTimer = null, pressIdx = -1, longFired = false;
+let pressTimer = null, pressIdx = -1, longFired = false, swallowClick = false;
 
 grid.addEventListener('pointerdown', e => {
   const cell = e.target.closest('.cell');
@@ -628,8 +630,8 @@ grid.addEventListener('pointerdown', e => {
   const i = +cell.dataset.i;
   Sfx.unlock();
   if (curIdx !== i) { curIdx = i; updateCursor(); }
-  if (e.button === 2) { toggleFlag(i); return; }   // desktop right-click
-  if (flagMode) { toggleFlag(i); return; }
+  if (e.button === 2) { toggleFlag(i); swallowClick = true; return; }   // desktop right-click
+  if (flagMode) { toggleFlag(i); swallowClick = true; return; }
   longFired = false;
   pressIdx = i;
   clearTimeout(pressTimer);
@@ -647,6 +649,7 @@ grid.addEventListener('pointerleave', endPress);
 grid.addEventListener('click', e => {
   const cell = e.target.closest('.cell');
   if (!cell || state !== 'play') return;
+  if (swallowClick) { swallowClick = false; return; }   // pointerdown already toggled the flag
   if (longFired) { longFired = false; return; }
   reveal(+cell.dataset.i);
 });
@@ -722,7 +725,7 @@ let last = 0;
 function frame(ts) {
   const dt = Math.min(0.05, (ts - last) / 1000 || 0);
   last = ts;
-  if (state === 'play') {
+  if (state === 'play' && placed) {
     seconds = Math.min(999, seconds + dt);
     $('time').textContent = Math.floor(seconds);
   }

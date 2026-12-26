@@ -617,6 +617,9 @@ const Sfx = (() => {
 
   function sched() {
     if (!ctx) return;
+    // Resync if the audio clock jumped ahead (tab hidden / ctx suspended):
+    // without this the loop schedules thousands of stale notes at once.
+    if (nextTime < ctx.currentTime - 0.25) nextTime = ctx.currentTime + 0.05;
     while (nextTime < ctx.currentTime + 0.15) {
       playStep(step, nextTime);
       nextTime += STEP_DUR;
@@ -1316,12 +1319,14 @@ const Sfx = (() => {
 
   canvas.addEventListener('touchstart', (e) => {
     Sfx.unlock();
+    if (!e.changedTouches || !e.changedTouches[0]) return;
     const t = e.changedTouches[0];
     touchStart = { x: t.clientX, y: t.clientY };
   }, { passive: true });
 
   canvas.addEventListener('touchend', (e) => {
     if (!touchStart) return;
+    if (!e.changedTouches || !e.changedTouches[0]) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - touchStart.x;
     const dy = t.clientY - touchStart.y;
@@ -1359,6 +1364,7 @@ const Sfx = (() => {
 
   joystick.addEventListener('touchstart', (e) => {
     Sfx.unlock();
+    if (!e.changedTouches || !e.changedTouches[0]) return;
     const t = e.changedTouches[0];
     joyTouch = t.identifier;
     joystick.classList.add('active');
@@ -1366,13 +1372,14 @@ const Sfx = (() => {
   }, { passive: true });
 
   joystick.addEventListener('touchmove', (e) => {
-    if (joyTouch === null) return;
+    if (joyTouch === null || !e.changedTouches) return;
     for (const t of e.changedTouches) {
       if (t.identifier === joyTouch) joyMove(t);
     }
   }, { passive: true });
 
   function joyEnd(e) {
+    if (!e.changedTouches) return;
     for (const t of e.changedTouches) {
       if (t.identifier !== joyTouch) continue;
       joyTouch = null;

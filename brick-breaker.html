@@ -605,7 +605,7 @@ document.addEventListener('keyup', e => {
   if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.right = false;
 });
 
-document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') setState('pause'); });
+document.addEventListener('visibilitychange', () => { keys.left = keys.right = false; if (document.hidden && state === 'play') setState('pause'); });
 window.addEventListener('blur', () => { if (state === 'play') setState('pause'); keys.left = keys.right = false; });
 document.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('gesturestart', e => e.preventDefault());

@@ -329,6 +329,12 @@ function resize() {
   cv.width = Math.round(w * dpr);
   cv.height = Math.round(h * dpr);
   seedScenery();
+  // keep the bird and pipe gaps inside the new bounds (rotation mid-flight)
+  if (bird.y > groundY() - bird.r) bird.y = groundY() - bird.r;
+  for (const p of pipes) {
+    const half = p.gapH / 2, margin = 74;
+    p.gapY = Math.max(margin + half, Math.min(groundY() - margin - half, p.gapY));
+  }
   if (state === 'title') bird.y = h * 0.42;
 }
 window.addEventListener('resize', resize);
