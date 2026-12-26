@@ -4,7 +4,6 @@
 //   1. Drop a self-contained <file>.html next to index.html
 //   2. Add an entry below: { id, title, file, icon }
 //      icon (optional): SVG inner markup on a 0 0 32 32 viewBox, currentColor
-//      logo (optional): image path (e.g. vendor/x.jpg) shown instead of icon
 //   3. Done. The lobby picks it up with no other wiring, and the file
 //      still opens standalone (double-click / Quick Look).
 //
@@ -64,7 +63,6 @@ const GAMES = [
     id: 'pull-pin',
     title: 'Pull the Pin',
     file: 'pull-pin.html',
-    logo: 'vendor/pullpin-logo.jpg',
     icon: '<path d="M10 3c2.5 3 4 5 4 7a4 4 0 1 1-8 0c0-2 1.5-4 4-7z" fill="currentColor" opacity=".55"/><path d="M4 20h16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="20" r="4" fill="currentColor"/>'
   }
 ];
