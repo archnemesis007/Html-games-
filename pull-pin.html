@@ -1,0 +1,1541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Pull the Pin</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2310161d'/><path d='M10 3c2.5 3 4 5 4 7a4 4 0 1 1-8 0c0-2 1.5-4 4-7z' fill='%2338bdf8'/><path d='M4 20h16' stroke='%2322c55e' stroke-width='3.5' stroke-linecap='round'/><circle cx='24' cy='20' r='4' fill='%23ef4444'/></svg>">
+<style>
+  :root {
+    --bg: #10161d;
+    --panel: #161d26;
+    --line: #1f2937;
+    --text: #e2e8f0;
+    --dim: #94a3b8;
+    --accent: #22c55e;
+    --gold: #fbbf24;
+    --red: #ef4444;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .app {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    padding: calc(env(safe-area-inset-top, 0px) + 10px) calc(env(safe-area-inset-right, 0px) + 12px) calc(env(safe-area-inset-bottom, 0px) + 10px) calc(env(safe-area-inset-left, 0px) + 12px);
+  }
+  .hud {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 2px 8px;
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 20;
+  }
+  .brand { font-weight: 800; font-size: 19px; letter-spacing: .5px; color: var(--gold); margin-right: auto; }
+  .box {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 4px 12px;
+    text-align: center;
+    min-width: 62px;
+  }
+  .box .lbl { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .8px; color: var(--dim); }
+  .box .val { display: block; font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .icon-btn {
+    width: 40px; height: 40px;
+    display: grid; place-items: center;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--dim);
+    cursor: pointer;
+    flex: none;
+  }
+  .icon-btn:hover { color: var(--text); }
+  .icon-btn:active { transform: scale(.94); }
+  .icon-btn svg { width: 19px; height: 19px; }
+  .icon-btn:focus-visible, .btn:focus-visible, .lvl:focus-visible, .seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .lvlname {
+    text-align: center;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    color: var(--dim);
+    padding: 0 0 6px;
+    flex: 0 0 auto;
+  }
+  .timerbar {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    overflow: hidden;
+    margin: 0 2px 8px;
+    flex: 0 0 auto;
+  }
+  .timerfill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #f59e0b, #22c55e);
+    border-radius: 999px;
+    transition: width .1s linear;
+  }
+  .timerfill.urgent { background: linear-gradient(90deg, #ef4444, #f97316); }
+  @media (prefers-reduced-motion: no-preference) {
+    .timerfill.urgent { animation: tpulse .45s ease-in-out infinite alternate; }
+    @keyframes tpulse { from { filter: brightness(1); } to { filter: brightness(1.45); } }
+  }
+
+  .stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+  }
+  .stage canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  /* ---------- Overlays ---------- */
+  .screen {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(8, 12, 18, 0.72);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+  }
+  .panel {
+    width: min(94vw, 400px);
+    max-height: 94dvh;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 22px 20px;
+    text-align: center;
+    box-shadow: 0 24px 60px -20px rgba(0,0,0,.8);
+  }
+  .game-title {
+    font-size: 30px;
+    font-weight: 900;
+    letter-spacing: .02em;
+    line-height: 1.1;
+    color: var(--gold);
+    text-transform: uppercase;
+  }
+  .game-sub { font-size: 15px; font-weight: 700; color: var(--dim); margin-top: 2px; }
+  .hook-badge {
+    display: inline-block;
+    margin-top: 12px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: var(--red);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 900;
+    letter-spacing: .06em;
+    box-shadow: 0 6px 18px -6px rgba(239,68,68,.8);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .hook-badge { animation: hpulse 1.1s ease-in-out infinite alternate; }
+    @keyframes hpulse { from { transform: scale(1); } to { transform: scale(1.07); } }
+  }
+  .best-line { margin-top: 10px; font-size: 14px; color: var(--dim); }
+  .best-line b { color: var(--gold); }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 0;
+    border-radius: 12px;
+    padding: 12px 22px;
+    background: var(--accent);
+    color: #052e16;
+    font: inherit;
+    font-size: 16px;
+    font-weight: 900;
+    letter-spacing: .02em;
+    cursor: pointer;
+    box-shadow: 0 4px 0 #15803d;
+    margin-top: 16px;
+  }
+  .btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #15803d; }
+  .btn.ghost {
+    background: transparent;
+    color: var(--dim);
+    border: 1px solid var(--line);
+    box-shadow: none;
+  }
+  .btn.ghost:active { transform: scale(.97); }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+  .btn-row .btn { margin-top: 14px; }
+
+  .seg {
+    display: flex;
+    gap: 6px;
+    margin-top: 18px;
+    background: rgba(148,163,184,.08);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 4px;
+  }
+  .seg-btn {
+    flex: 1;
+    border: 0;
+    border-radius: 9px;
+    padding: 9px 6px;
+    background: transparent;
+    color: var(--dim);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .seg-btn.active { background: var(--accent); color: #052e16; }
+
+  .lvl-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin-top: 16px;
+  }
+  .lvl {
+    border: 1px solid var(--line);
+    background: rgba(148,163,184,.06);
+    border-radius: 12px;
+    padding: 9px 2px 7px;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .lvl .n { font-size: 17px; font-weight: 900; line-height: 1; }
+  .lvl .s { font-size: 10px; letter-spacing: 1px; line-height: 1; color: var(--gold); }
+  .lvl .s .off { color: #3b4757; }
+  .lvl:active { transform: scale(.95); }
+  .lvl.locked { opacity: .45; cursor: default; }
+  .howto { margin-top: 16px; font-size: 13px; line-height: 1.5; color: var(--dim); }
+
+  .big-stars { font-size: 44px; letter-spacing: 6px; color: var(--gold); margin-top: 8px; line-height: 1; }
+  .big-stars .off { color: #3b4757; }
+  .win-title { font-size: 26px; font-weight: 900; color: var(--accent); text-transform: uppercase; }
+  .fail-title { font-size: 26px; font-weight: 900; color: var(--red); text-transform: uppercase; }
+  .reason { margin-top: 8px; font-size: 16px; font-weight: 700; }
+  .detail { margin-top: 6px; font-size: 13px; color: var(--dim); line-height: 1.5; }
+  .detail b { color: var(--text); }
+  .pause-title { font-size: 24px; font-weight: 900; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition-duration: 0.01ms !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="hud">
+    <span class="brand">Pull the Pin</span>
+    <div class="box"><span class="lbl">Level</span><span class="val" id="lvlVal">1</span></div>
+    <div class="box"><span class="lbl">Time</span><span class="val" id="timeVal">—</span></div>
+    <div class="box"><span class="lbl">Score</span><span class="val" id="scoreVal">0</span></div>
+    <button class="icon-btn" id="hintBtn" aria-label="Hint" title="Hint (H)"></button>
+    <button class="icon-btn" id="restartBtn" aria-label="Restart level" title="Restart (R)"></button>
+    <button class="icon-btn" id="pauseBtn" aria-label="Pause" title="Pause (P)"></button>
+    <button class="icon-btn" id="menuBtn" aria-label="Menu" title="Menu"></button>
+    <button class="icon-btn" id="muteBtn" aria-label="Sound on/off" title="Sound (M)"></button>
+  </header>
+  <div class="lvlname" id="lvlName"></div>
+  <div class="timerbar" id="timerBar" hidden><div class="timerfill" id="timerFill"></div></div>
+  <div class="stage" id="stage">
+    <canvas id="cv" role="img" aria-label="Pull the Pin game area. Pull pins to rescue the hero."></canvas>
+  </div>
+</div>
+
+<!-- Title screen -->
+<div class="screen" id="titleScreen">
+  <div class="panel">
+    <div class="game-title">Pull the Pin</div>
+    <div class="game-sub">Hero Rescue</div>
+    <div><span class="hook-badge">99% FAIL THIS LEVEL!</span></div>
+    <div class="best-line" id="bestLine">Total stars: <b>0 / 36</b></div>
+    <button class="btn" id="playBtn">▶ Play</button>
+    <div class="seg" role="group" aria-label="Game mode">
+      <button class="seg-btn" id="modePractice">Practice</button>
+      <button class="seg-btn" id="modeChallenge">⚡ 3-Second Challenge</button>
+    </div>
+    <div class="lvl-grid" id="lvlGrid"></div>
+    <p class="howto">Drag or tap a pin to pull it. Drop <b>water</b> on monsters, use it to cancel <b>lava</b>, and get the hero safely to the floor. One wrong pin and he’s done!</p>
+  </div>
+</div>
+
+<!-- Pause screen -->
+<div class="screen" id="pauseScreen" hidden>
+  <div class="panel">
+    <div class="pause-title">Paused</div>
+    <div class="btn-row">
+      <button class="btn" id="resumeBtn">Resume</button>
+      <button class="btn ghost" id="restartBtn2">Restart</button>
+      <button class="btn ghost" id="menuBtn2">Menu</button>
+    </div>
+  </div>
+</div>
+
+<!-- Win screen -->
+<div class="screen" id="winScreen" hidden>
+  <div class="panel">
+    <div class="win-title">Hero Rescued!</div>
+    <div class="big-stars" id="winStars">★★★</div>
+    <div class="detail" id="winDetail"></div>
+    <div class="btn-row">
+      <button class="btn" id="nextBtn">Next ▶</button>
+      <button class="btn ghost" id="replayBtn">Replay</button>
+      <button class="btn ghost" id="menuBtn3">Menu</button>
+    </div>
+  </div>
+</div>
+
+<!-- Fail screen -->
+<div class="screen" id="failScreen" hidden>
+  <div class="panel">
+    <div class="fail-title">Oh No!</div>
+    <div class="reason" id="failReason">The lava got him!</div>
+    <div class="detail" id="failTip"></div>
+    <div class="btn-row">
+      <button class="btn" id="retryBtn">Retry</button>
+      <button class="btn ghost" id="menuBtn4">Menu</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ================================================================
+   Pull the Pin: Hero Rescue — pure game core (no DOM in here).
+   World units: chamber is 10 wide (x 0..10), 15 tall (y 0..15),
+   y grows downward, floor top is y = 15.
+   Bodies fall straight down, rest on the highest surface under
+   them (floor / platform / pin / another body). Reactions fire
+   on landing contact.
+   ================================================================ */
+const Core = (() => {
+  const W = 10, H = 15;
+  const HERO_W = 0.9, HERO_H = 1.3;
+  const MON_W = 1.2, MON_H = 1.1;
+  const TRE_W = 1.1, TRE_H = 0.9;
+  const PIN_H = 0.28, PIN_TRAVEL = 11;
+  const EPS = 0.002;
+
+  /* traps: pins the player should NOT pull first (used by tests/docs).
+     sol: one correct pull order (also drives the hint button). */
+  const LEVELS = [
+    { name: 'First Rescue', par: 10, sol: ['A', 'B'], traps: [],
+      pins: [
+        { id: 'A', x: 0, y: 3, w: 5.4 },
+        { id: 'B', x: 4.6, y: 8, w: 5.4 }
+      ],
+      platforms: [],
+      blocks: [ { t: 'water', x: 0.6, y: 1.9, w: 3.8, h: 1.1 } ],
+      hero: { x: 6.3, y: 6.7 },
+      monsters: [ { x: 1.6, y: 13.9 } ],
+      treasures: [ { x: 6.1, y: 14.1 } ] },
+
+    { name: 'Mind the Stone', par: 10, sol: ['A', 'B'], traps: ['S'],
+      pins: [
+        { id: 'A', x: 0, y: 3, w: 5.4 },
+        { id: 'S', x: 4.6, y: 4.2, w: 5.4 },
+        { id: 'B', x: 4.6, y: 8, w: 5.4 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 0.6, y: 1.9, w: 3.8, h: 1.1 },
+        { t: 'stone', x: 5.6, y: 3.1, w: 3.6, h: 1.1 }
+      ],
+      hero: { x: 6.3, y: 6.7 },
+      monsters: [ { x: 1.6, y: 13.9 } ],
+      treasures: [ { x: 6.1, y: 14.1 } ] },
+
+    { name: 'Lava Above!', par: 12, sol: ['W', 'SR', 'HP'], traps: ['LP'],
+      pins: [
+        { id: 'W', x: 3.4, y: 2.2, w: 4 },
+        { id: 'LP', x: 3.4, y: 4.0, w: 4 },
+        { id: 'SR', x: 6.4, y: 3.0, w: 3.6 },
+        { id: 'HP', x: 3.4, y: 7.5, w: 3.4 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 3.9, y: 1.1, w: 2.8, h: 1.1 },
+        { t: 'lava', x: 3.9, y: 2.9, w: 2.8, h: 1.1 },
+        { t: 'stone', x: 7.5, y: 1.9, w: 2.4, h: 1.1 }
+      ],
+      hero: { x: 4.4, y: 6.2 },
+      monsters: [ { x: 7.7, y: 13.9 } ],
+      treasures: [ { x: 4.3, y: 14.1 } ] },
+
+    { name: 'Two Monsters', par: 12, sol: ['WL', 'WR', 'HP'], traps: ['S'],
+      pins: [
+        { id: 'WL', x: 0, y: 3, w: 5 },
+        { id: 'WR', x: 5, y: 3, w: 5 },
+        { id: 'S', x: 3.6, y: 4.4, w: 2.2 },
+        { id: 'HP', x: 3.6, y: 8.5, w: 3.8 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 0.5, y: 1.9, w: 2.8, h: 1.1 },
+        { t: 'water', x: 6.2, y: 1.9, w: 3.6, h: 1.1 },
+        { t: 'stone', x: 4.0, y: 3.3, w: 1.8, h: 1.1 }
+      ],
+      hero: { x: 4.5, y: 7.2 },
+      monsters: [ { x: 1.5, y: 13.9 }, { x: 7.3, y: 13.9 } ],
+      treasures: [ { x: 4.4, y: 14.1 } ] },
+
+    { name: 'Steam Rescue', par: 12, sol: ['W', 'WR', 'HP'], traps: ['LP'],
+      pins: [
+        { id: 'W', x: 3.2, y: 2.0, w: 3.8 },
+        { id: 'LP', x: 3.2, y: 3.8, w: 3.8 },
+        { id: 'WR', x: 6.8, y: 3.4, w: 3.2 },
+        { id: 'HP', x: 3.2, y: 7.0, w: 3.8 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 3.8, y: 0.9, w: 2.9, h: 1.1 },
+        { t: 'lava', x: 3.8, y: 2.7, w: 2.9, h: 1.1 },
+        { t: 'water', x: 7.2, y: 2.3, w: 2.7, h: 1.1 }
+      ],
+      hero: { x: 4.5, y: 5.7 },
+      monsters: [ { x: 7.6, y: 13.9 } ],
+      treasures: [ { x: 4.4, y: 14.1 } ] },
+
+    { name: 'Wide Water', par: 12, sol: ['WW', 'SL', 'HP'], traps: ['LP'],
+      pins: [
+        { id: 'WW', x: 5, y: 2.0, w: 5 },
+        { id: 'LP', x: 5, y: 4.2, w: 5 },
+        { id: 'SL', x: 0, y: 3.2, w: 4.6 },
+        { id: 'HP', x: 5, y: 8, w: 5 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 5.4, y: 0.9, w: 4.4, h: 1.1 },
+        { t: 'lava', x: 5.5, y: 3.1, w: 2.2, h: 1.1 },
+        { t: 'lava', x: 8.1, y: 3.1, w: 1.7, h: 1.1 },
+        { t: 'stone', x: 0.8, y: 2.1, w: 3.2, h: 1.1 }
+      ],
+      hero: { x: 6.6, y: 6.7 },
+      monsters: [ { x: 1.5, y: 13.9 } ],
+      treasures: [ { x: 6.5, y: 14.1 } ] },
+
+    { name: 'Monster on the Pin', par: 10, sol: ['W', 'HP'], traps: ['LL'],
+      pins: [
+        { id: 'W', x: 6.4, y: 3, w: 3.6 },
+        { id: 'LL', x: 0, y: 3.4, w: 4.4 },
+        { id: 'HP', x: 0, y: 8, w: 10 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 7.0, y: 1.9, w: 2.8, h: 1.1 },
+        { t: 'lava', x: 0.7, y: 2.3, w: 3.0, h: 1.1 }
+      ],
+      hero: { x: 2.0, y: 6.7 },
+      monsters: [ { x: 7.8, y: 6.9 } ],
+      treasures: [ { x: 1.9, y: 14.1 } ] },
+
+    { name: 'Wrong Order!', par: 10, sol: ['WL', 'HP'], traps: ['ST'],
+      pins: [
+        { id: 'LT', x: 0, y: 1.8, w: 4.4 },
+        { id: 'WL', x: 0, y: 3.6, w: 4.4 },
+        { id: 'ST', x: 4.6, y: 4.4, w: 5.4 },
+        { id: 'HP', x: 4.6, y: 8.5, w: 5.4 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'lava', x: 0.7, y: 0.7, w: 3.0, h: 1.1 },
+        { t: 'water', x: 0.7, y: 2.5, w: 3.0, h: 1.1 },
+        { t: 'stone', x: 5.6, y: 3.3, w: 3.4, h: 1.1 }
+      ],
+      hero: { x: 6.6, y: 7.2 },
+      monsters: [ { x: 1.6, y: 13.9 } ],
+      treasures: [ { x: 6.5, y: 14.1 } ] },
+
+    { name: 'Chain Reaction', par: 12, sol: ['W', 'SL', 'HP'], traps: ['LP'],
+      pins: [
+        { id: 'W', x: 3.4, y: 2.0, w: 3.8 },
+        { id: 'LP', x: 3.4, y: 3.9, w: 3.8 },
+        { id: 'SL', x: 0, y: 3.2, w: 4.4 },
+        { id: 'HP', x: 3.4, y: 7.8, w: 3.8 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 4.0, y: 0.9, w: 2.8, h: 1.1 },
+        { t: 'lava', x: 4.0, y: 2.8, w: 2.8, h: 1.1 },
+        { t: 'stone', x: 0.7, y: 2.1, w: 2.4, h: 1.1 }
+      ],
+      hero: { x: 4.5, y: 6.5 },
+      monsters: [ { x: 1.5, y: 13.9 } ],
+      treasures: [ { x: 4.4, y: 14.1 } ] },
+
+    { name: 'Double Pin', par: 14, sol: ['WL', 'WT', 'HL', 'HR'], traps: ['LP'],
+      pins: [
+        { id: 'WL', x: 0, y: 3, w: 4.2 },
+        { id: 'WT', x: 3.8, y: 1.9, w: 3.8 },
+        { id: 'LP', x: 3.8, y: 3.7, w: 3.8 },
+        { id: 'HL', x: 3.8, y: 8.2, w: 2.4 },
+        { id: 'HR', x: 6.0, y: 8.2, w: 3.2 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 0.5, y: 1.9, w: 3.0, h: 1.1 },
+        { t: 'water', x: 4.3, y: 0.8, w: 2.8, h: 1.1 },
+        { t: 'lava', x: 4.3, y: 2.6, w: 2.8, h: 1.1 }
+      ],
+      hero: { x: 5.5, y: 6.9 },
+      monsters: [ { x: 1.5, y: 13.9 } ],
+      treasures: [ { x: 5.4, y: 14.1 } ] },
+
+    { name: 'Into the Lava', par: 10, sol: ['MP', 'HP'], traps: ['ST'],
+      pins: [
+        { id: 'MP', x: 3.2, y: 6.0, w: 3.8 },
+        { id: 'ST', x: 6.2, y: 4.0, w: 3.8 },
+        { id: 'HP', x: 6.2, y: 9, w: 3.8 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'lava', x: 3.8, y: 13.9, w: 2.8, h: 1.1 },
+        { t: 'stone', x: 7.1, y: 2.9, w: 2.6, h: 1.1 }
+      ],
+      hero: { x: 7.2, y: 7.7 },
+      monsters: [ { x: 4.4, y: 4.9 } ],
+      treasures: [ { x: 7.1, y: 14.1 } ] },
+
+    { name: '99% Fail Finale', par: 16, sol: ['WT', 'WL', 'SR', 'HL', 'HR'], traps: ['ST'],
+      pins: [
+        { id: 'WL', x: 0, y: 3, w: 4.2 },
+        { id: 'WT', x: 3.8, y: 1.9, w: 3.8 },
+        { id: 'LC', x: 3.8, y: 3.7, w: 3.8 },
+        { id: 'ST', x: 3.8, y: 5.4, w: 3.8 },
+        { id: 'SR', x: 7.4, y: 3.2, w: 2.6 },
+        { id: 'HL', x: 3.8, y: 8.2, w: 2.2 },
+        { id: 'HR', x: 6.0, y: 8.2, w: 1.6 }
+      ],
+      platforms: [],
+      blocks: [
+        { t: 'water', x: 0.6, y: 1.9, w: 3.0, h: 1.1 },
+        { t: 'water', x: 4.4, y: 0.8, w: 2.7, h: 1.1 },
+        { t: 'lava', x: 4.4, y: 2.6, w: 2.7, h: 1.1 },
+        { t: 'stone', x: 4.3, y: 4.3, w: 3.2, h: 1.1 },
+        { t: 'stone', x: 7.8, y: 2.1, w: 2.0, h: 1.1 }
+      ],
+      hero: { x: 5.6, y: 6.9 },
+      monsters: [ { x: 1.6, y: 13.9 }, { x: 8.0, y: 13.9 } ],
+      treasures: [ { x: 5.5, y: 14.1 } ] }
+  ];
+
+  const GRAV = { water: 30, lava: 22, stone: 26, hero: 22, monster: 24, treasure: 22 };
+
+  function overlapX(a, b) { return Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x); }
+
+  function makeBody(kind, def, idx) {
+    const sz = kind === 'hero' ? [HERO_W, HERO_H]
+      : kind === 'monster' ? [MON_W, MON_H]
+      : kind === 'treasure' ? [TRE_W, TRE_H]
+      : [def.w, def.h];
+    return {
+      kind, id: kind + idx, x: def.x, y: def.y, w: sz[0], h: sz[1],
+      vy: 0, airborne: false, alive: true
+    };
+  }
+
+  function create(levelIdx, mode) {
+    const lv = LEVELS[levelIdx];
+    return {
+      levelIdx, level: lv, mode,
+      phase: 'play',            // 'play' | 'won' | 'lost'
+      failReason: null,
+      started: false,
+      elapsed: 0,               // counts from first pull
+      timeLeft: mode === 'challenge' ? 3 : Infinity,
+      score: 0, hintUsed: false,
+      pins: lv.pins.map(p => ({ id: p.id, x: p.x, y: p.y, w: p.w, state: 'in', slide: 0 })),
+      platforms: lv.platforms.map(p => ({ x: p.x, y: p.y, w: p.w, h: 0.35 })),
+      hero: makeBody('hero', lv.hero, 0),
+      blocks: lv.blocks.map((b, i) => makeBody(b.t, b, i)),
+      monsters: lv.monsters.map((m, i) => makeBody('monster', m, i)),
+      treasures: lv.treasures.map((t, i) => makeBody('treasure', t, i))
+    };
+  }
+
+  function pinRect(pin) {
+    return { x: pin.x + pin.slide * PIN_TRAVEL, y: pin.y, w: pin.w, h: PIN_H };
+  }
+
+  function allBodies(st) {
+    const out = [];
+    if (st.hero.alive) out.push(st.hero);
+    for (const b of st.blocks) if (b.alive) out.push(b);
+    for (const m of st.monsters) if (m.alive) out.push(m);
+    for (const t of st.treasures) if (t.alive) out.push(t);
+    return out;
+  }
+
+  /* Highest surface (smallest top y) still at/below the body's bottom. */
+  function supportFor(st, b) {
+    const bottom = b.y + b.h;
+    let best = { top: H, ref: { kind: 'floor', body: null } };
+    function consider(top, ref, x0, x1) {
+      const ov = Math.min(x1, b.x + b.w) - Math.max(x0, b.x);
+      if (ov <= 0.02) return;
+      if (top < bottom - EPS) return;            // surface already passed
+      if (top < best.top) best = { top, ref };
+    }
+    for (const p of st.platforms) consider(p.y, { kind: 'platform', body: null }, p.x, p.x + p.w);
+    for (const pin of st.pins) {
+      if (pin.state === 'out') continue;
+      const r = pinRect(pin);
+      consider(r.y, { kind: 'pin', body: null, pin }, r.x, r.x + r.w);
+    }
+    for (const o of allBodies(st)) {
+      if (o === b) continue;
+      consider(o.y, { kind: o.kind, body: o }, o.x, o.x + o.w);
+    }
+    return best;
+  }
+
+  function killMonster(st, m, ev, x, y) {
+    if (!m.alive) return;
+    m.alive = false;
+    st.score += 50;
+    ev.push({ type: 'die', x, y });
+  }
+
+  function fail(st, reason, ev) {
+    if (st.phase !== 'play') return;
+    st.phase = 'lost';
+    st.failReason = reason;
+    ev.push({ type: 'fail', reason, x: st.hero.x + st.hero.w / 2, y: st.hero.y + st.hero.h / 2 });
+  }
+
+  function applyLanding(st, body, on, speed, ev) {
+    if (!body.alive) return;
+    const onBody = on.body;
+    if (onBody && !onBody.alive) return;
+    const cx = body.x + body.w / 2;
+    const cy = onBody ? onBody.y : body.y + body.h;
+    const pair = body.kind + '|' + (onBody ? onBody.kind : on.kind);
+
+    switch (pair) {
+      case 'water|lava': case 'lava|water':
+        body.alive = false; onBody.alive = false;
+        ev.push({ type: 'steam', x: cx, y: cy });
+        return;
+      case 'water|monster': case 'monster|water':
+        killMonster(st, body.kind === 'monster' ? body : onBody, ev, cx, cy);
+        (body.kind === 'water' ? body : onBody).alive = false;
+        ev.push({ type: 'splash', x: cx, y: cy });
+        return;
+      case 'lava|monster': case 'monster|lava':
+        killMonster(st, body.kind === 'monster' ? body : onBody, ev, cx, cy);
+        (body.kind === 'lava' ? body : onBody).alive = false;
+        ev.push({ type: 'steam', x: cx, y: cy });
+        return;
+      case 'stone|monster': case 'monster|stone':
+        killMonster(st, body.kind === 'monster' ? body : onBody, ev, cx, cy);
+        return;
+      case 'lava|treasure': case 'treasure|lava':
+        (body.kind === 'treasure' ? body : onBody).alive = false;
+        ev.push({ type: 'melt', x: cx, y: cy });
+        return;
+      case 'hero|treasure': case 'treasure|hero': {
+        const t = body.kind === 'treasure' ? body : onBody;
+        if (t.alive) {
+          t.alive = false; t.collected = true;
+          st.score += 100;
+          ev.push({ type: 'collect', x: t.x + t.w / 2, y: t.y + t.h / 2 });
+        }
+        return;
+      }
+      case 'lava|hero': case 'hero|lava':
+        fail(st, 'lava', ev); return;
+      case 'stone|hero': case 'hero|stone':
+        fail(st, 'crushed', ev); return;
+      case 'hero|monster': case 'monster|hero':
+        fail(st, 'monster', ev); return;
+      default:
+        if (body.kind === 'stone' && speed > 5 && (on.kind === 'pin' || on.kind === 'floor' || on.kind === 'platform')) {
+          ev.push({ type: 'thud', x: cx, y: cy });
+        }
+    }
+  }
+
+  function pullPin(st, id) {
+    const ev = [];
+    if (st.phase !== 'play') return ev;
+    const pin = st.pins.find(p => p.id === id);
+    if (!pin || pin.state !== 'in') return ev;
+    pin.state = 'sliding';
+    st.started = true;
+    ev.push({ type: 'pull', id, x: pin.x + pin.w, y: pin.y });
+    return ev;
+  }
+
+  function step(st, dt) {
+    const ev = [];
+    if (st.phase !== 'play') return ev;
+    if (st.started) st.elapsed += dt;
+
+    for (const pin of st.pins) {
+      if (pin.state === 'sliding') {
+        pin.slide += dt / 0.25;
+        if (pin.slide >= 1) { pin.slide = 1; pin.state = 'out'; }
+      }
+    }
+
+    const bodies = allBodies(st).sort((a, b) => (b.y + b.h) - (a.y + a.h));
+    const landings = [];
+    for (const b of bodies) {
+      if (!b.alive) continue;
+      const sup = supportFor(st, b);
+      const bottom = b.y + b.h;
+      if (bottom < sup.top - EPS) {
+        b.airborne = true;
+        b.vy = Math.min(b.vy + GRAV[b.kind] * dt, 18);
+        if (bottom + b.vy * dt >= sup.top) {
+          b.y = sup.top - b.h;
+          landings.push({ body: b, on: sup.ref, speed: b.vy });
+          b.vy = 0; b.airborne = false;
+        } else {
+          b.y += b.vy * dt;
+        }
+      } else {
+        if (bottom > sup.top) b.y = sup.top - b.h;
+        b.vy = 0; b.airborne = false;
+      }
+    }
+
+    for (const l of landings) {
+      if (l.speed > 1.2) applyLanding(st, l.body, l.on, l.speed, ev);
+      if (st.phase !== 'play') break;
+    }
+
+    if (st.phase === 'play' && st.hero.alive &&
+        st.hero.y + st.hero.h >= H - 0.02 &&
+        st.monsters.every(m => !m.alive)) {
+      st.phase = 'won';
+      ev.push({ type: 'win', x: st.hero.x + st.hero.w / 2, y: st.hero.y });
+    }
+
+    if (st.phase === 'play' && st.mode === 'challenge' && st.started) {
+      st.timeLeft = 3 - st.elapsed;
+      if (st.timeLeft <= 0) fail(st, 'time', ev);
+    }
+    return ev;
+  }
+
+  function nextHintPin(st) {
+    for (const id of st.level.sol) {
+      const p = st.pins.find(q => q.id === id);
+      if (p && p.state === 'in') return id;
+    }
+    const p = st.pins.find(q => q.state === 'in');
+    return p ? p.id : null;
+  }
+
+  function pinAt(st, wx, wy) {
+    let hit = null;
+    for (const pin of st.pins) {
+      if (pin.state !== 'in') continue;
+      const r = pinRect(pin);
+      if (wx >= r.x - 0.35 && wx <= r.x + r.w + 0.85 && wy >= r.y - 0.55 && wy <= r.y + PIN_H + 0.55) {
+        hit = pin;
+      }
+    }
+    return hit ? hit.id : null;
+  }
+
+  return { W, H, LEVELS, create, step, pullPin, nextHintPin, pinAt, pinRect, PIN_H };
+})();
+
+/* ================================================================
+   UI layer (skipped when loaded headless for tests).
+   ================================================================ */
+if (typeof document !== 'undefined') {
+  (() => {
+    const $ = id => document.getElementById(id);
+    const store = {
+      get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+      set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    };
+    const K_UNLOCK = 'pullpin.unlocked';
+    const K_STARS = 'pullpin.stars';
+    const K_MODE = 'pullpin.mode';
+    const K_MUTED = 'pullpin.muted';
+
+    let unlocked = Math.min(12, Math.max(1, Number(store.get(K_UNLOCK, '1')) || 1));
+    let starsArr = [];
+    try { starsArr = JSON.parse(store.get(K_STARS, '[]')) || []; } catch (e) { starsArr = []; }
+    let mode = store.get(K_MODE, 'practice') === 'challenge' ? 'challenge' : 'practice';
+    let muted = store.get(K_MUTED, '0') === '1';
+
+    const totalStars = () => starsArr.reduce((s, v) => s + (Number(v) || 0), 0);
+
+    /* ---------- audio ---------- */
+    let actx = null, master = null;
+    function ensureAudio() {
+      if (!actx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        actx = new AC();
+        master = actx.createGain();
+        master.gain.value = muted ? 0 : 0.7;
+        master.connect(actx.destination);
+      }
+      if (actx.state === 'suspended') actx.resume();
+    }
+    function tone(f0, f1, dur, type, vol, delay) {
+      if (!actx || muted) return;
+      const t = actx.currentTime + (delay || 0);
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+      g.gain.setValueAtTime(vol || 0.2, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + dur + 0.02);
+    }
+    function noise(dur, freq, type, vol, delay) {
+      if (!actx || muted) return;
+      const t = actx.currentTime + (delay || 0);
+      const len = Math.max(1, Math.floor(actx.sampleRate * dur));
+      const buf = actx.createBuffer(1, len, actx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = actx.createBufferSource(); src.buffer = buf;
+      const f = actx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+      const g = actx.createGain();
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      src.connect(f); f.connect(g); g.connect(master);
+      src.start(t);
+    }
+    const sfx = {
+      pull() { tone(420, 140, 0.16, 'sawtooth', 0.08); noise(0.12, 1200, 'bandpass', 0.10); },
+      splash() { noise(0.25, 700, 'lowpass', 0.25); },
+      steam() { noise(0.30, 2600, 'highpass', 0.16); },
+      die() { tone(240, 60, 0.20, 'square', 0.14); },
+      collect() { tone(880, 880, 0.09, 'sine', 0.16); tone(1320, 1320, 0.16, 'sine', 0.16, 0.08); },
+      thud() { noise(0.07, 220, 'lowpass', 0.18); },
+      melt() { noise(0.22, 500, 'lowpass', 0.16); },
+      click() { tone(700, 700, 0.05, 'sine', 0.10); },
+      win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.18, 'sine', 0.18, i * 0.11)); },
+      fail() { tone(380, 70, 0.50, 'sawtooth', 0.16); }
+    };
+
+    const ICONS = {
+      hint: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 1 3.5 10.9c-.6.5-1 1-1 1.6H9.5c0-.6-.4-1.1-1-1.6A6 6 0 0 1 12 3z"/></svg>',
+      restart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.3"/><path d="M3 4v5h5"/></svg>',
+      pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+      play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>',
+      menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+      soundOn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
+      soundOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" stroke="none"/><path d="M16 9l6 6M22 9l-6 6"/></svg>'
+    };
+    $('hintBtn').innerHTML = ICONS.hint;
+    $('restartBtn').innerHTML = ICONS.restart;
+    $('pauseBtn').innerHTML = ICONS.pause;
+    $('menuBtn').innerHTML = ICONS.menu;
+    const muteBtn = $('muteBtn');
+    function renderMute() { muteBtn.innerHTML = muted ? ICONS.soundOff : ICONS.soundOn; }
+    renderMute();
+
+    /* ---------- canvas setup ---------- */
+    const cv = $('cv'), ctx = cv.getContext('2d');
+    const stage = $('stage');
+    let view = { scale: 10, ox: 0, oy: 0, w: 0, h: 0 };
+    function fit() {
+      const r = stage.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.max(1, Math.round(r.width * dpr));
+      cv.height = Math.max(1, Math.round(r.height * dpr));
+      const vw = Core.W + 1.2, vh = Core.H + 1.1;
+      const s = Math.min(cv.width / vw, cv.height / vh);
+      view = { scale: s, ox: (cv.width - Core.W * s) / 2, oy: (cv.height - Core.H * s) / 2 + s * 0.25, w: cv.width, h: cv.height };
+    }
+    window.addEventListener('resize', fit);
+    const toWorld = (px, py) => {
+      const r = cv.getBoundingClientRect();
+      return {
+        x: ((px - r.left) * (cv.width / r.width) - view.ox) / view.scale,
+        y: ((py - r.top) * (cv.height / r.height) - view.oy) / view.scale
+      };
+    };
+
+    /* ---------- game state / UI state ---------- */
+    let ui = 'title';           // title | play | pause | win | fail
+    let st = null;
+    let hintGlowId = null, hintGlowT = 0;
+    let pendingEnd = null;
+    let particles = [];
+    const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function spawn(x, y, n, colors, speed, life, grav, size) {
+      if (reducedMotion) n = Math.ceil(n / 3);
+      for (let i = 0; i < n; i++) {
+        if (particles.length > 240) break;
+        const a = Math.random() * Math.PI * 2;
+        const v = speed * (0.3 + Math.random() * 0.7);
+        particles.push({
+          x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - speed * 0.35,
+          life: life * (0.6 + Math.random() * 0.7), t: 0,
+          color: colors[(Math.random() * colors.length) | 0],
+          size: size * (0.6 + Math.random() * 0.8), grav
+        });
+      }
+    }
+
+    function handleEvents(evs) {
+      for (const e of evs) {
+        switch (e.type) {
+          case 'pull': sfx.pull(); break;
+          case 'splash': sfx.splash(); spawn(e.x, e.y, 12, ['#38bdf8', '#7dd3fc', '#e0f2fe'], 2.2, 0.5, 6, 0.09); break;
+          case 'steam': sfx.steam(); spawn(e.x, e.y, 14, ['#e2e8f0', '#f8fafc', '#cbd5e1'], 1.2, 0.8, -1.5, 0.16); break;
+          case 'die': sfx.die(); spawn(e.x, e.y, 12, ['#a855f7', '#c084fc', '#581c87'], 2.4, 0.55, 5, 0.11); break;
+          case 'collect': sfx.collect(); spawn(e.x, e.y, 16, ['#fbbf24', '#fde68a', '#f59e0b'], 2.2, 0.7, 2, 0.10); break;
+          case 'melt': sfx.melt(); spawn(e.x, e.y, 10, ['#f97316', '#ef4444'], 1.4, 0.5, 5, 0.10); break;
+          case 'thud': sfx.thud(); break;
+          case 'win':
+            sfx.win();
+            spawn(e.x, 3, 42, ['#22c55e', '#fbbf24', '#38bdf8', '#f472b6', '#a855f7'], 3.2, 1.3, 4, 0.11);
+            if (!pendingEnd) pendingEnd = { kind: 'win', t: reducedMotion ? 0.05 : 0.75 };
+            break;
+          case 'fail':
+            sfx.fail();
+            spawn(e.x, e.y, 14, ['#ef4444', '#f97316', '#94a3b8'], 2.2, 0.7, 5, 0.11);
+            if (!pendingEnd) pendingEnd = { kind: 'fail', t: reducedMotion ? 0.05 : 0.6 };
+            break;
+        }
+      }
+    }
+
+    function updateHud() {
+      if (!st) return;
+      $('lvlVal').textContent = (st.levelIdx + 1) + ' / ' + Core.LEVELS.length;
+      $('lvlName').textContent = st.level.name;
+      $('scoreVal').textContent = st.score;
+      const tEl = $('timeVal');
+      const bar = $('timerBar'), fill = $('timerFill');
+      if (mode === 'challenge') {
+        bar.hidden = false;
+        const left = Math.max(0, st.timeLeft);
+        tEl.textContent = st.started ? left.toFixed(1) + 's' : '3.0s';
+        fill.style.width = (Math.max(0, Math.min(1, left / 3)) * 100) + '%';
+        fill.classList.toggle('urgent', st.started && left < 1.05);
+      } else {
+        bar.hidden = true;
+        tEl.textContent = st.started ? st.elapsed.toFixed(1) + 's' : '—';
+      }
+    }
+
+    function loadLevel(idx, modeOverride) {
+      st = Core.create(idx, modeOverride || mode);
+      ui = 'play';
+      pendingEnd = null;
+      hintGlowId = null;
+      particles = [];
+      $('titleScreen').hidden = true;
+      $('pauseScreen').hidden = true;
+      $('winScreen').hidden = true;
+      $('failScreen').hidden = true;
+      $('pauseBtn').innerHTML = ICONS.pause;
+      updateHud();
+      fit();
+    }
+
+    function toTitle() {
+      ui = 'title';
+      pendingEnd = null;
+      buildLevelGrid();
+      $('bestLine').innerHTML = 'Total stars: <b>' + totalStars() + ' / ' + (Core.LEVELS.length * 3) + '</b>';
+      $('modePractice').classList.toggle('active', mode === 'practice');
+      $('modeChallenge').classList.toggle('active', mode === 'challenge');
+      $('pauseScreen').hidden = true;
+      $('winScreen').hidden = true;
+      $('failScreen').hidden = true;
+      $('titleScreen').hidden = false;
+      st = Core.create(Math.min(unlocked, Core.LEVELS.length) - 1, mode);
+      particles = [];
+      fit();
+    }
+
+    function buildLevelGrid() {
+      const grid = $('lvlGrid');
+      grid.replaceChildren();
+      Core.LEVELS.forEach((lv, i) => {
+        const b = document.createElement('button');
+        b.className = 'lvl' + (i + 1 > unlocked ? ' locked' : '');
+        const n = document.createElement('span');
+        n.className = 'n';
+        const s = document.createElement('span');
+        s.className = 's';
+        if (i + 1 > unlocked) {
+          n.textContent = '🔒';
+          s.textContent = '· · ·';
+          b.disabled = true;
+        } else {
+          n.textContent = String(i + 1);
+          const sc = starsArr[i] || 0;
+          s.innerHTML = '★'.repeat(sc) + '<span class="off">' + '★'.repeat(3 - sc) + '</span>';
+          b.setAttribute('aria-label', 'Level ' + (i + 1) + ': ' + lv.name);
+          b.addEventListener('click', () => { ensureAudio(); sfx.click(); loadLevel(i); });
+        }
+        b.append(n, s);
+        grid.appendChild(b);
+      });
+    }
+
+    function calcStars() {
+      const treasureGot = st.treasures.some(t => t.collected);
+      let pts = 0;
+      if (treasureGot) pts++;
+      if (!st.hintUsed) pts++;
+      const fast = mode === 'challenge' ? true : st.elapsed <= st.level.par;
+      if (fast) pts++;
+      return Math.max(1, pts);
+    }
+
+    function showWin() {
+      ui = 'win';
+      const sc = calcStars();
+      const idx = st.levelIdx;
+      starsArr[idx] = Math.max(starsArr[idx] || 0, sc);
+      starsArr.length = Core.LEVELS.length;
+      store.set(K_STARS, JSON.stringify(starsArr));
+      unlocked = Math.max(unlocked, Math.min(Core.LEVELS.length, idx + 2));
+      store.set(K_UNLOCK, String(unlocked));
+      const treasureGot = st.treasures.some(t => t.collected);
+      $('winStars').innerHTML = '★'.repeat(sc) + '<span class="off">' + '★'.repeat(3 - sc) + '</span>';
+      $('winDetail').innerHTML =
+        'Score <b>' + st.score + '</b> · Time <b>' + st.elapsed.toFixed(1) + 's</b><br>' +
+        (treasureGot ? '💰 Treasure grabbed!' : 'Treasure missed — grab it for 3 stars.');
+      $('nextBtn').hidden = idx >= Core.LEVELS.length - 1;
+      $('winScreen').hidden = false;
+    }
+
+    const FAIL_TEXT = {
+      lava: ['The lava got him!', 'Water cancels lava — drop water on lava first.'],
+      crushed: ['Crushed by the stone!', 'Don’t pull pins that drop heavy stuff on the hero.'],
+      monster: ['The monster grabbed him!', 'Kill the monster before the hero drops into its jaws.'],
+      time: ['Time’s up!', 'In Challenge mode you have 3 seconds. Tap pins fast — or practice first!']
+    };
+    function showFail() {
+      ui = 'fail';
+      const f = FAIL_TEXT[st.failReason] || FAIL_TEXT.lava;
+      $('failReason').textContent = f[0];
+      $('failTip').textContent = f[1];
+      $('failScreen').hidden = false;
+    }
+
+    function pauseGame() {
+      if (ui !== 'play') return;
+      ui = 'pause';
+      $('pauseScreen').hidden = false;
+    }
+    function resumeGame() {
+      if (ui !== 'pause') return;
+      ui = 'play';
+      $('pauseScreen').hidden = true;
+    }
+
+    function doPull(id) {
+      if (!st || ui !== 'play') return;
+      const evs = Core.pullPin(st, id);
+      handleEvents(evs);
+      if (hintGlowId === id) hintGlowId = null;
+      updateHud();
+    }
+
+    function useHint() {
+      if (!st || ui !== 'play') return;
+      const id = Core.nextHintPin(st);
+      if (!id) return;
+      ensureAudio(); sfx.click();
+      st.hintUsed = true;
+      hintGlowId = id;
+      hintGlowT = 2.5;
+    }
+
+    /* ---------- input: drag / tap pins ---------- */
+    let drag = null;
+    cv.addEventListener('pointerdown', (e) => {
+      ensureAudio();
+      if (!st || ui !== 'play') return;
+      const w = toWorld(e.clientX, e.clientY);
+      const id = Core.pinAt(st, w.x, w.y);
+      if (id) {
+        drag = { id, x0: e.clientX, pulled: false };
+        try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (drag && !drag.pulled && e.clientX - drag.x0 > 22) {
+        drag.pulled = true;
+        doPull(drag.id);
+      }
+    });
+    cv.addEventListener('pointerup', () => {
+      if (drag && !drag.pulled) doPull(drag.id);
+      drag = null;
+    });
+    cv.addEventListener('pointercancel', () => { drag = null; });
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'm') { toggleMute(); return; }
+      if (ui === 'play') {
+        if (k >= '1' && k <= '9') {
+          const pin = st.pins[Number(k) - 1];
+          if (pin) doPull(pin.id);
+        } else if (k === 'r') { loadLevel(st.levelIdx); }
+        else if (k === 'p') { pauseGame(); }
+        else if (k === 'h') { useHint(); }
+        else if (k === 'escape') { toTitle(); }
+      } else if (ui === 'pause') {
+        if (k === 'p' || k === 'escape') resumeGame();
+      } else if (ui === 'win') {
+        if (k === 'enter' && st.levelIdx < Core.LEVELS.length - 1) loadLevel(st.levelIdx + 1);
+      } else if (ui === 'fail') {
+        if (k === 'enter' || k === 'r') loadLevel(st.levelIdx);
+      }
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) pauseGame();
+    });
+
+    /* ---------- buttons ---------- */
+    function toggleMute() {
+      ensureAudio();
+      muted = !muted;
+      store.set(K_MUTED, muted ? '1' : '0');
+      if (master) master.gain.value = muted ? 0 : 0.7;
+      renderMute();
+    }
+    muteBtn.addEventListener('click', toggleMute);
+    $('hintBtn').addEventListener('click', useHint);
+    $('restartBtn').addEventListener('click', () => { ensureAudio(); sfx.click(); if (st) loadLevel(st.levelIdx); });
+    $('restartBtn2').addEventListener('click', () => { ensureAudio(); sfx.click(); if (st) loadLevel(st.levelIdx); });
+    $('pauseBtn').addEventListener('click', () => {
+      ensureAudio(); sfx.click();
+      if (ui === 'play') pauseGame();
+      else if (ui === 'pause') resumeGame();
+    });
+    $('resumeBtn').addEventListener('click', () => { ensureAudio(); sfx.click(); resumeGame(); });
+    const goMenu = () => { ensureAudio(); sfx.click(); toTitle(); };
+    $('menuBtn').addEventListener('click', goMenu);
+    $('menuBtn2').addEventListener('click', goMenu);
+    $('menuBtn3').addEventListener('click', goMenu);
+    $('menuBtn4').addEventListener('click', goMenu);
+    $('playBtn').addEventListener('click', () => { ensureAudio(); sfx.click(); loadLevel(Math.min(unlocked, Core.LEVELS.length) - 1); });
+    $('nextBtn').addEventListener('click', () => { ensureAudio(); sfx.click(); loadLevel(st.levelIdx + 1); });
+    $('replayBtn').addEventListener('click', () => { ensureAudio(); sfx.click(); loadLevel(st.levelIdx); });
+    $('retryBtn').addEventListener('click', () => { ensureAudio(); sfx.click(); loadLevel(st.levelIdx); });
+    $('modePractice').addEventListener('click', () => {
+      mode = 'practice'; store.set(K_MODE, mode); sfx.click();
+      $('modePractice').classList.add('active'); $('modeChallenge').classList.remove('active');
+    });
+    $('modeChallenge').addEventListener('click', () => {
+      mode = 'challenge'; store.set(K_MODE, mode); sfx.click();
+      $('modeChallenge').classList.add('active'); $('modePractice').classList.remove('active');
+    });
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest && e.target.closest('button');
+      if (b) b.blur();
+    });
+
+    /* ---------- rendering ---------- */
+    function rr(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+    function W2S(x) { return view.ox + x * view.scale; }
+    function S2U(px) { return px / view.scale; }
+
+    function drawBlock(b, t) {
+      const x = W2S(b.x), y = W2S(b.y), w = S2U(b.w * view.scale), h = S2U(b.h * view.scale);
+      // note: helper above converts units->px via scale; recompute directly:
+      const X = view.ox + b.x * view.scale, Y = view.oy + b.y * view.scale;
+      const Wd = b.w * view.scale, Ht = b.h * view.scale;
+      void x; void y; void w; void h;
+      if (b.kind === 'water') {
+        const g = ctx.createLinearGradient(X, Y, X, Y + Ht);
+        g.addColorStop(0, '#7dd3fc'); g.addColorStop(1, '#0284c7');
+        ctx.fillStyle = g;
+        rr(X, Y, Wd, Ht, 6); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(X, Y + 4);
+        for (let i = 0; i <= 8; i++) {
+          const px = X + (Wd * i) / 8;
+          const py = Y + 4 + Math.sin(t * 4 + i * 1.3 + b.x) * 2.2;
+          ctx.lineTo(px, py);
+        }
+        ctx.lineTo(X + Wd, Y); ctx.closePath();
+        ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.55)';
+        for (let i = 0; i < 4; i++) {
+          const bx = X + Wd * (0.18 + 0.2 * i) + Math.sin(t * 2 + i * 2.1 + b.x * 3) * 3;
+          const by = Y + Ht * (0.35 + 0.15 * ((i * 7 + ((t * 8) | 0)) % 3));
+          ctx.beginPath(); ctx.arc(bx, by, 3 + i, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (b.kind === 'lava') {
+        const g = ctx.createLinearGradient(X, Y, X, Y + Ht);
+        g.addColorStop(0, '#fbbf24'); g.addColorStop(0.45, '#f97316'); g.addColorStop(1, '#dc2626');
+        ctx.fillStyle = g;
+        rr(X, Y, Wd, Ht, 6); ctx.fill();
+        ctx.fillStyle = 'rgba(254,240,138,.8)';
+        for (let i = 0; i < 4; i++) {
+          const bx = X + Wd * (0.16 + 0.22 * i) + Math.sin(t * 3 + i * 1.7 + b.x) * 3;
+          const by = Y + Ht * (0.3 + 0.16 * ((i * 5 + ((t * 6) | 0)) % 3));
+          ctx.beginPath(); ctx.arc(bx, by, 3.5 + (i % 2) * 2, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(255,255,255,.28)';
+        rr(X + 5, Y + 4, Wd * 0.4, 5, 2.5); ctx.fill();
+      } else { // stone
+        const g = ctx.createLinearGradient(X, Y, X, Y + Ht);
+        g.addColorStop(0, '#9ca3af'); g.addColorStop(1, '#6b7280');
+        ctx.fillStyle = g;
+        rr(X, Y, Wd, Ht, 5); ctx.fill();
+        ctx.strokeStyle = 'rgba(31,41,55,.55)'; ctx.lineWidth = Math.max(1, view.scale * 0.035);
+        ctx.beginPath();
+        ctx.moveTo(X + Wd * 0.25, Y + Ht * 0.2);
+        ctx.lineTo(X + Wd * 0.42, Y + Ht * 0.55);
+        ctx.lineTo(X + Wd * 0.35, Y + Ht * 0.85);
+        ctx.moveTo(X + Wd * 0.65, Y + Ht * 0.25);
+        ctx.lineTo(X + Wd * 0.58, Y + Ht * 0.6);
+        ctx.lineTo(X + Wd * 0.72, Y + Ht * 0.9);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,.25)';
+        rr(X + 5, Y + 4, Wd * 0.35, 5, 2.5); ctx.fill();
+      }
+    }
+
+    function drawHero(h, t) {
+      const X = view.ox + h.x * view.scale, Y = view.oy + h.y * view.scale;
+      const u = view.scale;
+      const falling = h.vy > 1.5 || h.airborne;
+      const cx = X + (h.w * u) / 2;
+      // legs + boots
+      ctx.fillStyle = '#1e3a5f';
+      rr(X + h.w * u * 0.18, Y + h.h * u * 0.78, h.w * u * 0.24, h.h * u * 0.22, 3); ctx.fill();
+      rr(X + h.w * u * 0.58, Y + h.h * u * 0.78, h.w * u * 0.24, h.h * u * 0.22, 3); ctx.fill();
+      // body (tunic)
+      ctx.fillStyle = '#22c55e';
+      rr(X + h.w * u * 0.16, Y + h.h * u * 0.42, h.w * u * 0.68, h.h * u * 0.4, u * 0.1); ctx.fill();
+      ctx.fillStyle = '#166534';
+      rr(X + h.w * u * 0.16, Y + h.h * u * 0.68, h.w * u * 0.68, h.h * u * 0.14, 3); ctx.fill();
+      // arms
+      ctx.strokeStyle = '#16a34a'; ctx.lineWidth = u * 0.13; ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (falling) {
+        ctx.moveTo(X + h.w * u * 0.2, Y + h.h * u * 0.5); ctx.lineTo(X - u * 0.05, Y + h.h * u * 0.18);
+        ctx.moveTo(X + h.w * u * 0.8, Y + h.h * u * 0.5); ctx.lineTo(X + h.w * u * 1.05, Y + h.h * u * 0.18);
+      } else {
+        ctx.moveTo(X + h.w * u * 0.2, Y + h.h * u * 0.52); ctx.lineTo(X + h.w * u * 0.05, Y + h.h * u * 0.78);
+        ctx.moveTo(X + h.w * u * 0.8, Y + h.h * u * 0.52); ctx.lineTo(X + h.w * u * 0.95, Y + h.h * u * 0.78);
+      }
+      ctx.stroke();
+      // head
+      const hry = Y + h.h * u * 0.22, hr = h.w * u * 0.34;
+      ctx.fillStyle = '#ffd9a8';
+      ctx.beginPath(); ctx.arc(cx, hry, hr, 0, Math.PI * 2); ctx.fill();
+      // hair
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath(); ctx.arc(cx, hry - hr * 0.25, hr * 1.02, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+      // eyes
+      ctx.fillStyle = '#111827';
+      if (falling) {
+        ctx.beginPath(); ctx.arc(cx - hr * 0.38, hry, hr * 0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx + hr * 0.38, hry, hr * 0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx, hry + hr * 0.5, hr * 0.2, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.beginPath(); ctx.arc(cx - hr * 0.35, hry - hr * 0.05, hr * 0.13, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(cx + hr * 0.35, hry - hr * 0.05, hr * 0.13, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#111827'; ctx.lineWidth = Math.max(1.4, u * 0.045);
+        ctx.beginPath(); ctx.arc(cx, hry + hr * 0.25, hr * 0.35, Math.PI * 0.2, Math.PI * 0.8); ctx.stroke();
+      }
+      void t;
+    }
+
+    function drawMonster(m, t) {
+      const X = view.ox + m.x * view.scale, Y = view.oy + m.y * view.scale;
+      const u = view.scale;
+      const cx = X + (m.w * u) / 2, base = Y + m.h * u;
+      const wob = reducedMotion ? 0 : Math.sin(t * 5 + m.x) * u * 0.03;
+      // body blob
+      ctx.fillStyle = '#9333ea';
+      ctx.beginPath();
+      ctx.moveTo(X + u * 0.08, base);
+      ctx.bezierCurveTo(X - u * 0.05, Y + m.h * u * 0.35, X + m.w * u * 0.2, Y - u * 0.05 + wob, cx, Y - u * 0.02 + wob);
+      ctx.bezierCurveTo(X + m.w * u * 0.8, Y - u * 0.05 + wob, X + m.w * u * 1.05, Y + m.h * u * 0.35, X + m.w * u - u * 0.08, base);
+      ctx.closePath(); ctx.fill();
+      // horns
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(X + m.w * u * 0.18, Y + m.h * u * 0.16); ctx.lineTo(X + m.w * u * 0.1, Y - u * 0.18); ctx.lineTo(X + m.w * u * 0.34, Y + m.h * u * 0.08);
+      ctx.moveTo(X + m.w * u * 0.82, Y + m.h * u * 0.16); ctx.lineTo(X + m.w * u * 0.9, Y - u * 0.18); ctx.lineTo(X + m.w * u * 0.66, Y + m.h * u * 0.08);
+      ctx.closePath(); ctx.fill();
+      // eye (pupil looks toward hero)
+      const hx = st ? st.hero.x + st.hero.w / 2 : cx;
+      const look = Math.max(-1, Math.min(1, (hx - (m.x + m.w / 2)) / 3));
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(cx, Y + m.h * u * 0.38, m.w * u * 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#111827';
+      ctx.beginPath(); ctx.arc(cx + look * m.w * u * 0.07, Y + m.h * u * 0.38, m.w * u * 0.09, 0, Math.PI * 2); ctx.fill();
+      // angry brow
+      ctx.strokeStyle = '#3b0764'; ctx.lineWidth = Math.max(2, u * 0.07); ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - m.w * u * 0.24, Y + m.h * u * 0.16);
+      ctx.lineTo(cx - m.w * u * 0.05, Y + m.h * u * 0.26);
+      ctx.moveTo(cx + m.w * u * 0.24, Y + m.h * u * 0.16);
+      ctx.lineTo(cx + m.w * u * 0.05, Y + m.h * u * 0.26);
+      ctx.stroke();
+      // mouth with teeth
+      ctx.fillStyle = '#2e1065';
+      rr(cx - m.w * u * 0.26, Y + m.h * u * 0.62, m.w * u * 0.52, m.h * u * 0.24, u * 0.06); ctx.fill();
+      ctx.fillStyle = '#fff';
+      for (let i = 0; i < 3; i++) {
+        const tx = cx - m.w * u * 0.2 + i * m.w * u * 0.17;
+        ctx.beginPath();
+        ctx.moveTo(tx, Y + m.h * u * 0.62);
+        ctx.lineTo(tx + m.w * u * 0.12, Y + m.h * u * 0.62);
+        ctx.lineTo(tx + m.w * u * 0.06, Y + m.h * u * 0.76);
+        ctx.closePath(); ctx.fill();
+      }
+      // feet
+      ctx.fillStyle = '#6d28d9';
+      rr(X + m.w * u * 0.14, base - u * 0.08, m.w * u * 0.26, u * 0.1, 3); ctx.fill();
+      rr(X + m.w * u * 0.6, base - u * 0.08, m.w * u * 0.26, u * 0.1, 3); ctx.fill();
+    }
+
+    function drawTreasure(tr, t) {
+      const X = view.ox + tr.x * view.scale, Y = view.oy + tr.y * view.scale;
+      const u = view.scale;
+      // sparkle
+      if (!reducedMotion) {
+        const tw = (Math.sin(t * 3 + tr.x * 5) + 1) / 2;
+        ctx.fillStyle = 'rgba(253,230,138,' + (0.25 + tw * 0.5).toFixed(2) + ')';
+        const sx = X + tr.w * u * (0.25 + tw * 0.5), sy = Y - u * 0.12;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - u * 0.16); ctx.lineTo(sx + u * 0.05, sy); ctx.lineTo(sx, sy + u * 0.16); ctx.lineTo(sx - u * 0.05, sy);
+        ctx.closePath(); ctx.fill();
+      }
+      // body
+      ctx.fillStyle = '#92400e';
+      rr(X, Y + tr.h * u * 0.45, tr.w * u, tr.h * u * 0.55, u * 0.08); ctx.fill();
+      // lid
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.arc(X + (tr.w * u) / 2, Y + tr.h * u * 0.48, (tr.w * u) / 2, Math.PI, 0);
+      ctx.closePath(); ctx.fill();
+      // gold bands
+      ctx.fillStyle = '#facc15';
+      rr(X + tr.w * u * 0.08, Y + tr.h * u * 0.2, tr.w * u * 0.12, tr.h * u * 0.8, 2); ctx.fill();
+      rr(X + tr.w * u * 0.8, Y + tr.h * u * 0.2, tr.w * u * 0.12, tr.h * u * 0.8, 2); ctx.fill();
+      rr(X + tr.w * u * 0.42, Y + tr.h * u * 0.38, tr.w * u * 0.16, tr.h * u * 0.3, 2); ctx.fill();
+      // lock
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath(); ctx.arc(X + (tr.w * u) / 2, Y + tr.h * u * 0.55, u * 0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath(); ctx.arc(X + (tr.w * u) / 2, Y + tr.h * u * 0.55, u * 0.045, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function drawPin(pin, t) {
+      const r = Core.pinRect(pin);
+      if (pin.state === 'out') return;
+      const u = view.scale;
+      const X = view.ox + r.x * u, Y = view.oy + r.y * u;
+      const Wd = r.w * u, Ht = Core.PIN_H * u;
+      const glow = (hintGlowId === pin.id && hintGlowT > 0) ||
+        (st && st.levelIdx === 0 && !st.started && pin.id === 'A');
+      if (glow) {
+        const pulse = reducedMotion ? 1 : 0.55 + Math.sin(t * 7) * 0.35;
+        ctx.strokeStyle = 'rgba(250,204,21,' + pulse.toFixed(2) + ')';
+        ctx.lineWidth = Math.max(2, u * 0.09);
+        rr(X - u * 0.18, Y - u * 0.22, Wd + u * 0.5, Ht + u * 0.44, u * 0.22); ctx.stroke();
+      }
+      const g = ctx.createLinearGradient(X, Y, X, Y + Ht);
+      g.addColorStop(0, '#e5e7eb'); g.addColorStop(0.5, '#9ca3af'); g.addColorStop(1, '#6b7280');
+      ctx.fillStyle = g;
+      rr(X, Y, Wd, Ht, Ht / 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.5)';
+      rr(X + 4, Y + Ht * 0.18, Wd * 0.7, Ht * 0.28, Ht * 0.14); ctx.fill();
+      // knob
+      const kx = X + Wd + u * 0.18, ky = Y + Ht / 2, kr = u * 0.34;
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath(); ctx.arc(kx, ky, kr, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,.55)';
+      ctx.beginPath(); ctx.arc(kx - kr * 0.3, ky - kr * 0.35, kr * 0.32, 0, Math.PI * 2); ctx.fill();
+    }
+
+    function render(nowMs) {
+      const t = nowMs / 1000;
+      ctx.clearRect(0, 0, view.w, view.h);
+      if (!st) return;
+      const u = view.scale;
+      const X0 = view.ox, Y0 = view.oy;
+      const CW = Core.W * u, CH = Core.H * u;
+
+      // chamber background
+      const bg = ctx.createLinearGradient(X0, Y0, X0, Y0 + CH);
+      bg.addColorStop(0, '#1b2735'); bg.addColorStop(1, '#111a24');
+      ctx.fillStyle = bg;
+      rr(X0, Y0, CW, CH, u * 0.18); ctx.fill();
+
+      // subtle back dots
+      ctx.fillStyle = 'rgba(148,163,184,.07)';
+      for (let gy = 1; gy < Core.H; gy++) {
+        for (let gx = 1; gx < Core.W; gx++) {
+          ctx.beginPath(); ctx.arc(X0 + gx * u, Y0 + gy * u, Math.max(1, u * 0.04), 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // platforms
+      for (const p of st.platforms) {
+        ctx.fillStyle = '#92400e';
+        rr(X0 + p.x * u, Y0 + p.y * u, p.w * u, p.h * u, u * 0.06); ctx.fill();
+        ctx.fillStyle = '#b45309';
+        rr(X0 + p.x * u + 3, Y0 + p.y * u + 2, p.w * u - 6, u * 0.09, 2); ctx.fill();
+      }
+
+      // floor
+      ctx.fillStyle = '#243041';
+      ctx.fillRect(X0, Y0 + Core.H * u - u * 0.02, CW, u * 0.35);
+      ctx.fillStyle = 'rgba(148,163,184,.25)';
+      for (let i = 0; i <= Core.W; i++) ctx.fillRect(X0 + i * u - 1, Y0 + Core.H * u - u * 0.02, 2, u * 0.35);
+
+      for (const tr of st.treasures) if (tr.alive) drawTreasure(tr, t);
+      for (const m of st.monsters) if (m.alive) drawMonster(m, t);
+      for (const b of st.blocks) if (b.alive) drawBlock(b, t);
+      if (st.hero.alive) drawHero(st.hero, t);
+      for (const pin of st.pins) drawPin(pin, t);
+
+      // particles
+      for (const p of particles) {
+        const a = Math.max(0, 1 - p.t / p.life);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(X0 + p.x * u, Y0 + p.y * u, Math.max(1, p.size * u), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // glass walls
+      ctx.strokeStyle = 'rgba(125,211,252,.5)';
+      ctx.lineWidth = Math.max(2, u * 0.08);
+      rr(X0, Y0, CW, CH, u * 0.18); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.05)';
+      ctx.beginPath();
+      ctx.moveTo(X0 + CW * 0.08, Y0 + u * 0.3);
+      ctx.lineTo(X0 + CW * 0.2, Y0 + u * 0.3);
+      ctx.lineTo(X0 + CW * 0.08, Y0 + CH * 0.55);
+      ctx.lineTo(X0 + CW * 0.03, Y0 + CH * 0.55);
+      ctx.closePath(); ctx.fill();
+
+      // tutorial text (level 1, before first pull)
+      if (st.levelIdx === 0 && !st.started && ui === 'play') {
+        const bob = reducedMotion ? 0 : Math.sin(t * 3) * u * 0.08;
+        ctx.font = '800 ' + Math.round(u * 0.52) + 'px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#fde68a';
+        ctx.fillText('Drag or tap a pin to pull it!', X0 + CW / 2, Y0 + u * 0.62 + bob);
+      }
+    }
+
+    /* ---------- main loop ---------- */
+    let lastTs = 0, acc = 0;
+    function frame(ts) {
+      requestAnimationFrame(frame);
+      const dt = Math.min(0.05, lastTs ? (ts - lastTs) / 1000 : 0.016);
+      lastTs = ts;
+
+      if (ui === 'play' && st) {
+        acc += dt;
+        const STEP = 1 / 120;
+        let n = 0;
+        while (acc >= STEP && n < 10) {
+          const evs = Core.step(st, STEP);
+          if (evs.length) handleEvents(evs);
+          acc -= STEP; n++;
+          if (st.phase !== 'play') break;
+        }
+        if (n >= 10) acc = 0;
+        if (hintGlowT > 0) hintGlowT -= dt;
+        if (pendingEnd) {
+          pendingEnd.t -= dt;
+          if (pendingEnd.t <= 0) {
+            const kind = pendingEnd.kind;
+            pendingEnd = null;
+            if (kind === 'win') showWin(); else showFail();
+          }
+        }
+        updateHud();
+      }
+
+      // particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.t += dt;
+        if (p.t >= p.life) { particles.splice(i, 1); continue; }
+        p.vy += p.grav * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+
+      render(ts);
+    }
+
+    /* ---------- boot ---------- */
+    fit();
+    toTitle();
+    requestAnimationFrame(frame);
+  })();
+}
+
+if (typeof globalThis !== 'undefined') {
+  globalThis.__pullpin = { Core };
+}
+</script>
+</body>
+</html>

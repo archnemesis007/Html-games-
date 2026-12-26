@@ -58,5 +58,11 @@ const GAMES = [
     title: 'Tetris',
     file: 'tetris.html',
     icon: '<rect x="5" y="5" width="8" height="8" rx="1.5" fill="currentColor"/><rect x="5" y="15" width="8" height="8" rx="1.5" fill="currentColor"/><rect x="15" y="15" width="8" height="8" rx="1.5" fill="currentColor"/><rect x="25" y="15" width="8" height="8" rx="1.5" fill="currentColor" opacity=".55"/>'
+  },
+  {
+    id: 'pull-pin',
+    title: 'Pull the Pin',
+    file: 'pull-pin.html',
+    icon: '<path d="M10 3c2.5 3 4 5 4 7a4 4 0 1 1-8 0c0-2 1.5-4 4-7z" fill="currentColor" opacity=".55"/><path d="M4 20h16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="20" r="4" fill="currentColor"/>'
   }
 ];
