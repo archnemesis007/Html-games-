@@ -1,0 +1,1070 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TapeLens — AR measuring tool</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#070b12">
+<meta name="description" content="Measure height and distance with your phone camera. On-device, offline.">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<style>
+  :root{
+    --bg:#070b12; --panel:#0e1622; --panel-2:#131f2e; --line:#1d2c3d;
+    --ink:#eaf6ff; --ink-dim:#93a8bd; --accent:#4ce0ff; --accent-2:#7cffb2; --warn:#ffc861; --danger:#ff6b6b;
+    --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+    --r:18px;
+  }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ height:100%; }
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+    overscroll-behavior:none; -webkit-user-select:none; user-select:none;
+  }
+  button{ font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
+  h1,h2,p,ol,ul{ margin:0; }
+  b{ font-weight:650; }
+
+  /* ---------- screens ---------- */
+  .screen{ position:relative; z-index:2; min-height:100%; padding:calc(var(--safe-t) + 16px) 18px calc(var(--safe-b) + 28px); display:flex; flex-direction:column; gap:18px; }
+  body.ar-on .screen{ display:none; }
+
+  .top{ display:flex; align-items:center; justify-content:space-between; }
+  .brand{ display:flex; align-items:center; gap:9px; }
+  .brand h1{ font-size:19px; font-weight:650; letter-spacing:.2px; }
+  .dot{ width:10px; height:10px; border-radius:50%; background:var(--accent); box-shadow:0 0 14px var(--accent); }
+
+  .chip{ padding:9px 15px; border-radius:999px; border:1px solid var(--line); background:var(--panel); color:var(--ink-dim); font-size:14px; font-weight:600; }
+  .chip:active{ background:var(--panel-2); }
+  .chip.danger{ color:#ffd9d9; border-color:#41232a; background:#1a1015; }
+
+  .hero{ display:flex; flex-direction:column; gap:10px; padding-top:6px; }
+  .eyebrow{ font-size:12px; letter-spacing:.16em; text-transform:uppercase; color:var(--accent); font-weight:650; }
+  .lede{ font-size:23px; line-height:1.28; font-weight:600; letter-spacing:-.01em; }
+  .primary{
+    margin-top:8px; padding:19px 22px; border-radius:var(--r); font-size:17px; font-weight:700;
+    color:#04121a; background:linear-gradient(180deg,#7ceaff,#35cdf0); box-shadow:0 8px 26px rgba(76,224,255,.22);
+    width:100%;
+  }
+  .primary:active{ transform:translateY(1px); filter:brightness(.96); }
+  .primary.small{ width:auto; padding:12px 20px; font-size:15px; border-radius:14px; margin-top:0; }
+  .ghost{ padding:12px 18px; border-radius:14px; border:1px solid var(--line); background:var(--panel); color:var(--ink-dim); font-weight:650; }
+  .ghost.small{ padding:9px 14px; font-size:13px; }
+  .ghost:active{ background:var(--panel-2); }
+  .fine{ font-size:12.5px; color:var(--ink-dim); line-height:1.5; }
+
+  .card{ background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .card h2{ font-size:14px; letter-spacing:.02em; color:var(--ink); font-weight:650; }
+  .card-head{ display:flex; align-items:center; justify-content:space-between; }
+  .steps ol{ margin:0; padding-left:20px; display:flex; flex-direction:column; gap:8px; font-size:14.5px; color:#cfe0ee; }
+  .steps li::marker{ color:var(--accent); font-weight:700; }
+
+  .history{ list-style:none; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .history li{ display:flex; align-items:center; gap:12px; padding:11px 12px; border-radius:13px; background:var(--panel-2); border:1px solid #1a2836; }
+  .history .h-main{ flex:1; min-width:0; }
+  .history .h-val{ font-size:16px; font-weight:700; letter-spacing:-.01em; }
+  .history .h-sub{ font-size:12px; color:var(--ink-dim); }
+  .history .h-del{ width:34px; height:34px; border-radius:11px; color:#ff9c9c; background:#1b1216; border:1px solid #37222a; font-size:15px; flex:none; }
+
+  .foot{ margin-top:auto; display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:4px; }
+  .badge{ font-size:12px; font-weight:650; color:var(--accent-2); border:1px solid #1d3b31; background:#0b1a15; padding:7px 12px; border-radius:999px; }
+  .badge.pending{ color:var(--ink-dim); border-color:var(--line); background:var(--panel); }
+
+  /* ---------- XR canvas ---------- */
+  #xr-holder{ position:fixed; inset:0; z-index:1; display:none; }
+  body.ar-on #xr-holder{ display:block; }
+  #xr-holder canvas{ display:block; width:100%; height:100%; }
+
+  /* ---------- AR overlay (dom-overlay root) ---------- */
+  #ar-overlay{
+    position:fixed; inset:0; z-index:5; visibility:hidden; opacity:0; pointer-events:none;
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding:calc(var(--safe-t) + 12px) 14px calc(var(--safe-b) + 14px);
+    touch-action:none;
+  }
+  body.ar-on #ar-overlay{ visibility:visible; opacity:1; pointer-events:auto; }
+
+  .hud-top{ display:flex; align-items:center; gap:8px; justify-content:space-between; }
+  .modes{ display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(8,14,22,.72); border:1px solid rgba(120,170,210,.22); backdrop-filter:blur(10px); }
+  .mode{ padding:8px 15px; border-radius:999px; font-size:13.5px; font-weight:650; color:#a9bed2; }
+  .mode.on{ background:rgba(76,224,255,.16); color:#dff8ff; box-shadow:inset 0 0 0 1px rgba(76,224,255,.42); }
+  .hud-top .chip{ background:rgba(8,14,22,.72); border-color:rgba(120,170,210,.22); backdrop-filter:blur(10px); }
+
+  .status{
+    align-self:center; margin-top:10px; padding:10px 16px; border-radius:999px; font-size:13.5px; font-weight:600;
+    background:rgba(8,14,22,.74); border:1px solid rgba(120,170,210,.2); color:#d6e7f4; text-align:center;
+    backdrop-filter:blur(10px); max-width:92vw;
+  }
+
+  .reticle{ position:absolute; top:50%; left:50%; width:56px; height:56px; margin:-28px 0 0 -28px; }
+  .reticle span{
+    position:absolute; inset:0; border-radius:50%; border:2px solid rgba(234,246,255,.55);
+    box-shadow:0 0 0 1px rgba(0,0,0,.28), 0 0 18px rgba(76,224,255,.25);
+    transition:border-color .12s, box-shadow .12s, transform .12s;
+  }
+  .reticle span::before,.reticle span::after{
+    content:""; position:absolute; background:rgba(234,246,255,.7);
+  }
+  .reticle span::before{ left:50%; top:-9px; width:1.5px; height:9px; margin-left:-.75px; }
+  .reticle span::after{ left:50%; bottom:-9px; width:1.5px; height:9px; margin-left:-.75px; }
+  .reticle::after{ content:""; position:absolute; left:50%; top:50%; width:5px; height:5px; margin:-2.5px 0 0 -2.5px; border-radius:50%; background:rgba(234,246,255,.85); }
+  .reticle.good span{ border-color:var(--accent-2); box-shadow:0 0 0 1px rgba(0,0,0,.3), 0 0 22px rgba(124,255,178,.4); transform:scale(1.06); }
+  .reticle.warn span{ border-color:var(--warn); box-shadow:0 0 0 1px rgba(0,0,0,.3), 0 0 22px rgba(255,200,97,.35); }
+  .reticle.off span{ border-color:rgba(234,246,255,.28); box-shadow:none; }
+
+  .coach{
+    align-self:center; margin-top:8px; padding:9px 15px; border-radius:999px; font-size:13px; font-weight:600;
+    background:rgba(40,28,8,.82); color:#ffdca6; border:1px solid rgba(255,200,97,.35);
+    opacity:0; transform:translateY(-6px); transition:opacity .18s, transform .18s; pointer-events:none;
+  }
+  .coach.on{ opacity:1; transform:none; }
+
+  .result{
+    align-self:center; margin-bottom:14px; padding:14px 18px; border-radius:22px; min-width:min(340px,88vw);
+    background:rgba(8,14,22,.82); border:1px solid rgba(76,224,255,.3); backdrop-filter:blur(14px);
+    box-shadow:0 12px 40px rgba(0,0,0,.45);
+    opacity:0; transform:translateY(10px); pointer-events:none; transition:opacity .16s, transform .16s;
+    display:flex; flex-direction:column; align-items:center; gap:2px;
+  }
+  .result.show{ opacity:1; transform:none; pointer-events:auto; }
+  .result-label{ font-size:11.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--accent); font-weight:700; }
+  .result-value{ font-size:40px; line-height:1.1; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
+  .result-sub{ font-size:12.5px; color:var(--ink-dim); }
+  .result-actions{ display:flex; gap:8px; margin-top:10px; }
+
+  .hud-bottom{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0 8px; }
+  .round{
+    display:grid; place-items:center; border-radius:50%; color:#cfe3f2;
+    background:rgba(10,18,27,.8); border:1px solid rgba(120,170,210,.26); backdrop-filter:blur(10px);
+    font-size:20px; font-weight:600;
+  }
+  .round:active{ transform:scale(.95); }
+  .round.ghost{ width:58px; height:58px; }
+  .round.add{
+    width:84px; height:84px; font-size:34px; color:#04121a; border:0;
+    background:linear-gradient(180deg,#8bedff,#33cbee); box-shadow:0 10px 30px rgba(76,224,255,.34);
+  }
+  .round.add:disabled{ filter:grayscale(.6) brightness(.7); box-shadow:none; }
+
+  .toast{
+    position:absolute; left:50%; bottom:calc(var(--safe-b) + 150px); transform:translate(-50%,10px);
+    padding:11px 18px; border-radius:14px; background:rgba(15,23,33,.95); border:1px solid var(--line);
+    font-size:13.5px; font-weight:600; max-width:88vw; text-align:center;
+    opacity:0; transition:opacity .18s, transform .18s; pointer-events:none;
+  }
+  .toast.on{ opacity:1; transform:translate(-50%,0); }
+
+  /* ---------- gate ---------- */
+  .gate{
+    position:fixed; inset:0; z-index:20; display:none; place-items:center; padding:22px;
+    background:rgba(4,8,13,.86); backdrop-filter:blur(6px);
+  }
+  .gate.on{ display:grid; }
+  .gate-card{ width:100%; max-width:400px; background:var(--panel); border:1px solid var(--line); border-radius:22px; padding:22px; display:flex; flex-direction:column; gap:12px; }
+  .gate-card h2{ font-size:18px; font-weight:650; }
+  .gate-body{ font-size:14px; color:#c6d8e6; display:flex; flex-direction:column; gap:8px; }
+  .gate-body ul{ margin:0; padding-left:18px; display:flex; flex-direction:column; gap:6px; color:var(--ink-dim); font-size:13.5px; }
+  .gate-card .primary{ margin-top:6px; }
+  code{ font-size:12.5px; background:#0a131d; padding:2px 6px; border-radius:6px; border:1px solid var(--line); color:#a9e8ff; }
+</style>
+</head>
+<body>
+
+<div id="xr-holder" aria-hidden="true"></div>
+
+<!-- ============================= HOME ============================= -->
+<main id="home" class="screen">
+  <header class="top">
+    <div class="brand"><span class="dot"></span><h1>TapeLens</h1></div>
+    <button id="unitsBtn" class="chip" type="button">cm</button>
+  </header>
+
+  <section class="hero">
+    <p class="eyebrow">Height &amp; distance</p>
+    <p class="lede">Point at the floor. Then at the top of the head. That's the measurement.</p>
+    <button id="startBtn" class="primary" type="button">Start measuring</button>
+    <p id="startHint" class="fine">Runs in Chrome on Android with Google Play Services for AR installed.</p>
+    <button id="demoBtn" class="ghost" type="button" hidden>Preview the overlay (no camera)</button>
+  </section>
+
+  <section class="card steps">
+    <h2>Height in three steps</h2>
+    <ol>
+      <li>Stand <b>2–3 m</b> back, whole body in frame, and sweep the phone slowly for a second.</li>
+      <li>Put the ring on the <b>floor between their feet</b> and tap <b>＋</b>.</li>
+      <li>Aim at the <b>top of the head</b> and tap <b>＋</b> again — the height appears.</li>
+    </ol>
+    <p class="fine">Expect ±1–3 cm at 2–3 m. Hair and shoes cost a centimetre or two. Sanity check any time: an A4 sheet is 21.0 × 29.7 cm.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Saved on this phone</h2>
+      <button id="clearAllBtn" class="ghost small" type="button">Clear all</button>
+    </div>
+    <ul id="historyList" class="history"></ul>
+    <p id="historyEmpty" class="fine">Nothing saved yet.</p>
+  </section>
+
+  <footer class="foot">
+    <span id="offlineBadge" class="badge pending">Checking offline…</span>
+    <span class="fine">Nothing leaves this device.</span>
+  </footer>
+</main>
+
+<!-- ========================= AR OVERLAY ========================= -->
+<div id="ar-overlay">
+  <div>
+    <div class="hud-top">
+      <button id="unitsBtnAr" class="chip" type="button">cm</button>
+      <div class="modes" role="group" aria-label="Measurement mode">
+        <button class="mode on" data-mode="height" type="button">Height</button>
+        <button class="mode" data-mode="distance" type="button">Distance</button>
+      </div>
+      <button id="stopBtn" class="chip danger" type="button">Done</button>
+    </div>
+    <p id="status" class="status">Starting camera…</p>
+    <p id="coach" class="coach">More light, or move a little closer.</p>
+  </div>
+
+  <div id="reticle" class="reticle off"><span></span></div>
+
+  <div>
+    <div id="result" class="result">
+      <p class="result-label">Height</p>
+      <p id="resultValue" class="result-value">≈ –</p>
+      <p id="resultSub" class="result-sub"></p>
+      <div class="result-actions">
+        <button id="saveBtn" class="primary small" type="button">Save</button>
+        <button id="newBtn" class="ghost small" type="button">New</button>
+      </div>
+    </div>
+    <div class="hud-bottom">
+      <button id="undoBtn" class="round ghost" type="button" aria-label="Undo last point">↶</button>
+      <button id="addBtn" class="round add" type="button" aria-label="Place point">＋</button>
+      <button id="clearBtn" class="round ghost" type="button" aria-label="Clear points">✕</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+</div>
+
+<!-- ============================ GATE ============================ -->
+<div id="gate" class="gate">
+  <div class="gate-card">
+    <h2 id="gateTitle">AR isn't available here</h2>
+    <div id="gateBody" class="gate-body"></div>
+    <button id="gateClose" class="primary small" type="button">OK</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from './vendor/three.module.min.js';
+
+/* ------------------------------------------------------------------ *
+ *  TapeLens — an AR measuring tool.
+ *  Measurement = ray-cast the centre reticle into ARCore's tracked
+ *  world, anchor the hit, and read the gravity-aligned Y difference.
+ * ------------------------------------------------------------------ */
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
+
+const LS_UNITS = 'tapelens.units';
+const LS_HIST = 'tapelens.history.v1';
+const CM_PER_IN = 2.54;
+
+const el = {
+  holder: $('#xr-holder'),
+  overlay: $('#ar-overlay'),
+  startBtn: $('#startBtn'),
+  demoBtn: $('#demoBtn'),
+  startHint: $('#startHint'),
+  unitsBtn: $('#unitsBtn'),
+  unitsBtnAr: $('#unitsBtnAr'),
+  stopBtn: $('#stopBtn'),
+  status: $('#status'),
+  coach: $('#coach'),
+  reticle: $('#reticle'),
+  result: $('#result'),
+  resultLabel: $('.result-label'),
+  resultValue: $('#resultValue'),
+  resultSub: $('#resultSub'),
+  addBtn: $('#addBtn'),
+  undoBtn: $('#undoBtn'),
+  clearBtn: $('#clearBtn'),
+  saveBtn: $('#saveBtn'),
+  newBtn: $('#newBtn'),
+  toast: $('#toast'),
+  historyList: $('#historyList'),
+  historyEmpty: $('#historyEmpty'),
+  clearAllBtn: $('#clearAllBtn'),
+  offlineBadge: $('#offlineBadge'),
+  gate: $('#gate'),
+  gateTitle: $('#gateTitle'),
+  gateBody: $('#gateBody'),
+  gateClose: $('#gateClose'),
+  modes: $$('.mode'),
+};
+
+const state = {
+  units: localStorage.getItem(LS_UNITS) === 'imperial' ? 'imperial' : 'metric',
+  mode: 'height',           // 'height' | 'distance'
+  session: null,
+  hitTestSource: null,
+  points: [],               // [{ anchor, pos:Vector3, horizontal:Boolean }]
+  hit: null,                // { result, pose, horizontal, pos }
+  missFrames: 0,
+  markers: [],
+  visuals: null,
+  smooth: null,
+  saved: [],
+  demo: false,
+};
+
+/* ---------------------------- format ---------------------------- */
+
+function fmtHeight(cm) {
+  if (state.units === 'metric') return `${cm.toFixed(1)} cm`;
+  const totalIn = cm / CM_PER_IN;
+  const ft = Math.floor(totalIn / 12);
+  const inch = totalIn - ft * 12;
+  return `${ft}′ ${inch.toFixed(1)}″`;
+}
+
+function fmtDistance(cm) {
+  if (state.units === 'metric') {
+    return cm >= 100 ? `${(cm / 100).toFixed(2)} m` : `${cm.toFixed(1)} cm`;
+  }
+  const totalIn = cm / CM_PER_IN;
+  if (totalIn >= 12) {
+    const ft = Math.floor(totalIn / 12);
+    return `${ft}′ ${(totalIn - ft * 12).toFixed(1)}″`;
+  }
+  return `${totalIn.toFixed(1)}″`;
+}
+
+const fmtValue = (mode, cm) => (mode === 'height' ? fmtHeight(cm) : fmtDistance(cm));
+
+function syncUnits() {
+  const label = state.units === 'metric' ? 'cm' : 'ft/in';
+  if (el.unitsBtn) el.unitsBtn.textContent = label;
+  if (el.unitsBtnAr) el.unitsBtnAr.textContent = label;
+}
+
+/* ---------------------------- history ---------------------------- */
+
+function loadHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LS_HIST) || '[]');
+    state.saved = Array.isArray(raw) ? raw : [];
+  } catch {
+    state.saved = [];
+  }
+}
+
+function persistHistory() {
+  try {
+    localStorage.setItem(LS_HIST, JSON.stringify(state.saved.slice(-200)));
+  } catch { /* storage full / private mode: measurements still work */ }
+}
+
+const dtf = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+});
+
+function renderHistory() {
+  el.historyList.textContent = '';
+  const items = [...state.saved].reverse();
+  el.historyEmpty.hidden = items.length > 0;
+  for (const item of items) {
+    const li = document.createElement('li');
+    const main = document.createElement('div');
+    main.className = 'h-main';
+    const val = document.createElement('div');
+    val.className = 'h-val';
+    val.textContent = `≈ ${item.text}`;
+    const sub = document.createElement('div');
+    sub.className = 'h-sub';
+    sub.textContent = `${item.mode === 'height' ? 'Height' : 'Distance'} · ${dtf.format(new Date(item.ts))}`;
+    main.append(val, sub);
+    const del = document.createElement('button');
+    del.className = 'h-del';
+    del.type = 'button';
+    del.setAttribute('aria-label', 'Delete measurement');
+    del.textContent = '✕';
+    del.addEventListener('click', () => {
+      state.saved = state.saved.filter((x) => x.id !== item.id);
+      persistHistory();
+      renderHistory();
+    });
+    li.append(main, del);
+    el.historyList.append(li);
+  }
+}
+
+/* ---------------------------- toast ---------------------------- */
+
+let toastTimer = 0;
+function toast(msg, ms = 2000) {
+  el.toast.textContent = msg;
+  el.toast.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.toast.classList.remove('on'), ms);
+}
+
+/* ---------------------------- gate ---------------------------- */
+
+function showGate(reason, err) {
+  const embedded = (() => { try { return window.self !== window.top; } catch { return true; } })();
+  const map = {
+    'no-xr': {
+      title: 'This browser has no WebXR',
+      body: `<p>Measuring needs <b>Chrome on Android</b>. Safari, Firefox and every browser on iPhone lack
+             WebXR AR, so there is nothing to fall back to.</p>
+             <ul><li>Open this page in Chrome on the Android phone.</li>
+                 <li>iPhone / desktop: the camera tool can't run here.</li></ul>`,
+    },
+    insecure: {
+      title: 'Needs a secure (https) address',
+      body: `<p>WebXR only runs on <code>https://</code> pages (or <code>localhost</code>).</p>
+             <ul><li>Host the folder on any https address, or open it from a local server.</li></ul>`,
+    },
+    'not-supported': {
+      title: 'No AR session on this device',
+      body: `<p>Chrome is here, but it refused an <code>immersive-ar</code> session.</p>
+             <ul>
+               <li>Install or update <b>Google Play Services for AR</b> from the Play Store.</li>
+               <li>Camera permission must be allowed for Chrome.</li>
+               ${embedded ? '<li>This page is inside an embedded frame — open it in its own browser tab.</li>' : ''}
+               <li>Check the phone is on ARCore's supported list.</li>
+             </ul>`,
+    },
+    'start-failed': {
+      title: 'The AR session failed to start',
+      body: `<p>${err ? escapeHtml(err.name || 'Error') + ': ' + escapeHtml(err.message || 'unknown') : 'Unknown error.'}</p>
+             <ul><li>Close other camera apps (only one can hold the camera).</li>
+                 <li>Reload the page and try again.</li></ul>`,
+    },
+  };
+  const info = map[reason] || map['start-failed'];
+  el.gateTitle.textContent = info.title;
+  el.gateBody.innerHTML = info.body;
+  el.gate.classList.add('on');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[c]);
+}
+
+/* ---------------------------- three ---------------------------- */
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 0);
+renderer.setClearAlpha(0);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local');
+el.holder.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 60);
+const world = new THREE.Group();
+scene.add(world);
+
+const GEO_CYL = new THREE.CylinderGeometry(1, 1, 1, 14, 1, false);
+const GEO_SPH = new THREE.SphereGeometry(1, 18, 12);
+const GEO_RING = new THREE.RingGeometry(0.62, 1, 44);
+
+const MAT = {
+  core: new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  halo: new THREE.MeshBasicMaterial({ color: 0x4ce0ff, transparent: true, opacity: 0.18, depthWrite: false }),
+  accent: new THREE.MeshBasicMaterial({ color: 0x4ce0ff }),
+  accentSoft: new THREE.MeshBasicMaterial({ color: 0x4ce0ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }),
+  faint: new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.24, depthWrite: false }),
+};
+
+const UP = v3(0, 1, 0);
+
+function makeSegment(radius, material) {
+  const mesh = new THREE.Mesh(GEO_CYL, material);
+  mesh.userData.radius = radius;
+  return mesh;
+}
+
+const _dir = new THREE.Vector3();
+function setSegment(mesh, a, b) {
+  _dir.subVectors(b, a);
+  const len = _dir.length();
+  if (len < 1e-4) { mesh.visible = false; return; }
+  mesh.visible = true;
+  mesh.position.copy(a).addScaledVector(_dir, 0.5);
+  mesh.quaternion.setFromUnitVectors(UP, _dir.normalize());
+  const r = mesh.userData.radius;
+  mesh.scale.set(r, len, r);
+}
+
+function makeMarker() {
+  const g = new THREE.Group();
+  const halo = new THREE.Mesh(GEO_SPH, MAT.halo);
+  halo.scale.setScalar(0.042);
+  const core = new THREE.Mesh(GEO_SPH, MAT.core);
+  core.scale.setScalar(0.013);
+  g.add(halo, core);
+  return g;
+}
+
+function makeLabel() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: texture, transparent: true, depthTest: false, depthWrite: false,
+  }));
+  sprite.renderOrder = 20;
+  sprite.userData = { canvas, ctx, texture, text: '' };
+  return sprite;
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function setLabelText(sprite, text) {
+  const u = sprite.userData;
+  if (u.text === text) return;
+  u.text = text;
+  const { canvas, ctx, texture } = u;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(6,12,19,0.86)';
+  roundRect(ctx, 6, 22, w - 12, h - 44, (h - 44) / 2);
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = 'rgba(76,224,255,0.6)';
+  ctx.stroke();
+  ctx.fillStyle = '#eaf6ff';
+  ctx.font = '700 60px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, h / 2 + 2);
+  texture.needsUpdate = true;
+}
+
+/* ------------------------- scene management ------------------------- */
+
+function clearScene() {
+  for (const m of state.markers) world.remove(m);
+  state.markers = [];
+  if (state.visuals) {
+    world.remove(state.visuals.group);
+    state.visuals.label?.userData.texture?.dispose();
+    state.visuals.label?.material?.dispose();
+    state.visuals = null;
+  }
+  state.smooth = null;
+}
+
+function clearPoints() {
+  state.points = [];
+  clearScene();
+  hideResult();
+  updateStatus();
+}
+
+function addMarker() {
+  const m = makeMarker();
+  state.markers.push(m);
+  world.add(m);
+  return m;
+}
+
+function buildVisuals() {
+  if (state.visuals) {
+    world.remove(state.visuals.group);
+    state.visuals.label?.userData.texture?.dispose();
+    state.visuals.label?.material?.dispose();
+  }
+  const group = new THREE.Group();
+  const label = makeLabel();
+  const visuals = {
+    group,
+    label,
+    bold: makeSegment(state.mode === 'height' ? 0.0055 : 0.0045, MAT.accent),
+    faint: state.mode === 'height' ? makeSegment(0.0025, MAT.faint) : null,
+    ring: null,
+    baseDot: null,
+  };
+  group.add(visuals.bold, label);
+  if (visuals.faint) group.add(visuals.faint);
+  if (state.mode === 'height') {
+    visuals.ring = new THREE.Mesh(GEO_RING, MAT.accentSoft);
+    visuals.ring.rotation.x = -Math.PI / 2;
+    visuals.ring.scale.setScalar(0.075);
+    group.add(visuals.ring);
+  }
+  world.add(group);
+  state.visuals = visuals;
+  state.smooth = null;
+}
+
+/* ---------------------------- measuring ---------------------------- */
+
+const _camPos = new THREE.Vector3();
+
+function smoothed(raw) {
+  if (!state.smooth) state.smooth = { ...raw };
+  for (const key of Object.keys(raw)) {
+    const d = raw[key] - state.smooth[key];
+    state.smooth[key] += (Math.abs(d) > 8 ? 1 : 0.28) * d;
+  }
+  return state.smooth;
+}
+
+function updateScene() {
+  const pts = state.points;
+
+  for (let i = 0; i < pts.length; i += 1) {
+    const marker = state.markers[i];
+    if (marker) marker.position.copy(pts[i].pos);
+  }
+
+  const v = state.visuals;
+  if (!v || pts.length < 2) return;
+
+  const A = pts[0].pos;
+  const B = pts[1].pos;
+  const verticalCm = Math.abs(A.y - B.y) * 100;
+  const directCm = A.distanceTo(B) * 100;
+  const shown = smoothed({ verticalCm, directCm });
+
+  const view = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  view.getWorldPosition(_camPos);
+
+  if (state.mode === 'height') {
+    const floorY = Math.min(A.y, B.y);
+    const topY = Math.max(A.y, B.y);
+    const base = v3((A.x + B.x) / 2, floorY, (A.z + B.z) / 2);
+    const apex = v3(base.x, topY, base.z);
+
+    setSegment(v.bold, base, apex);
+    setSegment(v.faint, A, B);
+    v.ring.position.copy(base);
+
+    const dist = _camPos.distanceTo(apex);
+    const h = clamp(dist * 0.03, 0.04, 0.16);
+    v.label.scale.set(h * 4, h, 1);
+    v.label.position.copy(apex).add(v3(0, h * 0.95, 0));
+    setLabelText(v.label, `≈ ${fmtHeight(shown.verticalCm)}`);
+    showResult('Height', fmtHeight(shown.verticalCm), `floor → crown · ${fmtDistance(directCm)} apart`);
+  } else {
+    const mid = A.clone().add(B).multiplyScalar(0.5);
+    setSegment(v.bold, A, B);
+
+    const dist = _camPos.distanceTo(mid);
+    const h = clamp(dist * 0.03, 0.04, 0.16);
+    v.label.scale.set(h * 4, h, 1);
+    v.label.position.copy(mid).add(v3(0, h * 0.85, 0));
+    setLabelText(v.label, `≈ ${fmtDistance(shown.directCm)}`);
+    showResult('Distance', fmtDistance(shown.directCm), 'point to point · ±1–3 cm typical');
+  }
+}
+
+function updateStatus() {
+  const n = state.points.length;
+  let msg;
+  if (state.mode === 'height') {
+    if (n === 0) msg = 'Aim at the floor between the feet, then tap ＋';
+    else if (n === 1) msg = 'Now aim at the top of the head, then tap ＋';
+    else msg = 'Hold still — tap Save to keep it';
+  } else if (n === 0) msg = 'Aim at the first point, then tap ＋';
+  else if (n === 1) msg = 'Aim at the second point, then tap ＋';
+  else msg = 'Hold still — tap Save to keep it';
+
+  el.status.textContent = msg;
+  el.addBtn.disabled = n >= 2;
+}
+
+function updateReticle() {
+  const hit = state.hit;
+  el.reticle.classList.remove('good', 'warn', 'off');
+  if (!hit) {
+    el.reticle.classList.add('off');
+    return;
+  }
+  const wantsFloor = state.mode === 'height' && state.points.length === 0;
+  if (wantsFloor && !hit.horizontal) el.reticle.classList.add('warn');
+  else el.reticle.classList.add('good');
+}
+
+function showResult(label, value, sub) {
+  el.resultLabel.textContent = label;
+  el.resultValue.textContent = `≈ ${value}`;
+  el.resultSub.textContent = sub;
+  el.result.classList.add('show');
+}
+
+function hideResult() {
+  el.result.classList.remove('show');
+}
+
+function haptic(ms = 14) {
+  if (navigator.vibrate) {
+    try { navigator.vibrate(ms); } catch { /* ignore */ }
+  }
+}
+
+function placePoint() {
+  const hit = state.hit;
+  if (!hit) {
+    toast('No surface under the ring — move a little and aim again.');
+    haptic(30);
+    return;
+  }
+  if (state.points.length >= 2) {
+    toast('Two points placed. Tap Save or start a new one.');
+    return;
+  }
+  if (state.mode === 'height' && state.points.length === 0 && !hit.horizontal) {
+    toast('That looks like a wall. Point the ring at the floor by their feet.');
+    haptic(30);
+    return;
+  }
+
+  let anchor = null;
+  try { anchor = hit.result.createAnchor(); } catch { anchor = null; }
+
+  state.points.push({
+    anchor,
+    pos: hit.pos.clone(),
+    horizontal: hit.horizontal,
+  });
+  addMarker().position.copy(hit.pos);
+  haptic(14);
+
+  if (state.points.length === 2) {
+    buildVisuals();
+    updateScene();
+    toast(state.mode === 'height' ? 'Height measured.' : 'Distance measured.', 1400);
+  } else {
+    toast(state.mode === 'height' ? 'Floor set. Now the top of the head.' : 'First point set.', 1400);
+  }
+  updateStatus();
+}
+
+function undoPoint() {
+  if (state.points.length === 0) {
+    toast('Nothing to undo.');
+    return;
+  }
+  state.points.pop();
+  const marker = state.markers.pop();
+  if (marker) world.remove(marker);
+  if (state.visuals) {
+    world.remove(state.visuals.group);
+    state.visuals.label?.userData.texture?.dispose();
+    state.visuals.label?.material?.dispose();
+    state.visuals = null;
+    state.smooth = null;
+  }
+  hideResult();
+  updateStatus();
+  updateReticle();
+  haptic(10);
+}
+
+function modeSet(mode) {
+  if (state.mode === mode) return;
+  state.mode = mode;
+  for (const b of el.modes) b.classList.toggle('on', b.dataset.mode === mode);
+  clearPoints();
+  toast(mode === 'height' ? 'Height mode — floor first, then the crown.' : 'Distance mode — tap two points.', 1800);
+}
+
+/* ---------------------------- session ---------------------------- */
+
+function pickHit(results, refSpace) {
+  const wantsFloor = state.mode === 'height' && state.points.length === 0;
+  let fallback = null;
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3();
+
+  for (const result of results) {
+    let pose;
+    try { pose = result.getPose(refSpace); } catch { pose = null; }
+    if (!pose) continue;
+    const o = pose.transform.orientation;
+    q.set(o.x, o.y, o.z, o.w);
+    up.set(0, 1, 0).applyQuaternion(q);
+    const horizontal = Math.abs(up.y) > 0.75;
+    const entry = {
+      result,
+      pose,
+      horizontal,
+      pos: v3(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z),
+    };
+    if (wantsFloor && horizontal) return entry;
+    if (!fallback) fallback = entry;
+  }
+  return fallback;
+}
+
+function onXRFrame(time, frame) {
+  if (!frame) return;
+  const refSpace = renderer.xr.getReferenceSpace();
+
+  if (state.hitTestSource && refSpace) {
+    let results = [];
+    try { results = frame.getHitTestResults(state.hitTestSource); } catch { results = []; }
+    state.hit = results.length ? pickHit(results, refSpace) : null;
+    if (!state.hit) state.missFrames += 1;
+    else state.missFrames = 0;
+    el.coach.classList.toggle('on', state.missFrames > 55);
+    updateReticle();
+  }
+
+  if (refSpace) {
+    for (const point of state.points) {
+      if (!point.anchor) continue;
+      try {
+        const pose = frame.getPose(point.anchor.anchorSpace, refSpace);
+        if (pose) {
+          point.pos.set(
+            pose.transform.position.x,
+            pose.transform.position.y,
+            pose.transform.position.z,
+          );
+        }
+      } catch { /* anchor lost: keep last known position */ }
+    }
+  }
+
+  updateScene();
+  renderer.render(scene, camera);
+}
+
+async function startAR() {
+  if (!navigator.xr) { showGate('no-xr'); return; }
+
+  const secure = location.protocol === 'https:'
+    || location.hostname === 'localhost'
+    || location.hostname === '127.0.0.1';
+  if (!secure) { showGate('insecure'); return; }
+
+  let supported = false;
+  try { supported = await navigator.xr.isSessionSupported('immersive-ar'); } catch { supported = false; }
+  if (!supported) { showGate('not-supported'); return; }
+
+  // Make the dom-overlay root visible before the session is composited.
+  document.body.classList.add('ar-on');
+  el.status.textContent = 'Starting camera…';
+  el.addBtn.disabled = true;
+  el.coach.classList.remove('on');
+
+  let session;
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', {
+      requiredFeatures: ['hit-test', 'dom-overlay'],
+      optionalFeatures: ['local-floor', 'anchors', 'light-estimation'],
+      domOverlay: { root: el.overlay },
+    });
+  } catch (err) {
+    document.body.classList.remove('ar-on');
+    showGate('start-failed', err);
+    return;
+  }
+
+  state.session = session;
+  session.addEventListener('end', onSessionEnd, { once: true });
+
+  try {
+    await renderer.xr.setSession(session);
+  } catch (err) {
+    try { await session.end(); } catch { /* ignore */ }
+    document.body.classList.remove('ar-on');
+    showGate('start-failed', err);
+    return;
+  }
+
+  try {
+    const viewerSpace = await session.requestReferenceSpace('viewer');
+    state.hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
+  } catch {
+    state.hitTestSource = null;
+    toast('Hit testing is unavailable — this needs ARCore depth support.', 3200);
+  }
+
+  clearPoints();
+  updateStatus();
+  renderer.setAnimationLoop(onXRFrame);
+}
+
+function onSessionEnd() {
+  renderer.setAnimationLoop(null);
+  state.session = null;
+  state.hitTestSource = null;
+  state.hit = null;
+  state.missFrames = 0;
+  clearPoints();
+  document.body.classList.remove('ar-on');
+  el.coach.classList.remove('on');
+  renderHistory();
+}
+
+
+/* ------------------------- preview (no camera) ------------------------- */
+
+let demoClock = 0;
+
+function startDemo() {
+  if (state.demo) return;
+  state.demo = true;
+  document.body.classList.add('ar-on');
+  clearPoints();
+  // A 172 cm person, 2.5 m in front of the lens.
+  state.points = [
+    { anchor: null, pos: v3(-0.03, 0.0, -2.5), horizontal: true },
+    { anchor: null, pos: v3(0.04, 1.72, -2.42), horizontal: false },
+  ];
+  addMarker().position.copy(state.points[0].pos);
+  addMarker().position.copy(state.points[1].pos);
+  buildVisuals();
+  el.status.textContent = 'Preview only — start AR on the phone to measure for real';
+  el.addBtn.disabled = true;
+  el.reticle.classList.remove('off', 'warn');
+  el.reticle.classList.add('good');
+  demoClock = 0;
+  renderer.setAnimationLoop(() => {
+    demoClock += 0.016;
+    camera.position.set(Math.sin(demoClock * 0.45) * 0.16, 1.62, 0.15);
+    camera.lookAt(0, 0.95, -2.5);
+    camera.updateMatrixWorld(true);
+    updateScene();
+    renderer.render(scene, camera);
+  });
+}
+
+function stopDemo() {
+  state.demo = false;
+  renderer.setAnimationLoop(null);
+  document.body.classList.remove('ar-on');
+  clearPoints();
+  el.reticle.classList.add('off');
+}
+
+/* ---------------------------- wiring ---------------------------- */
+
+function saveMeasurement() {
+  if (state.points.length < 2 || !state.smooth) return;
+  const value = state.mode === 'height' ? state.smooth.verticalCm : state.smooth.directCm;
+  const item = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    mode: state.mode,
+    cm: Math.round(value * 10) / 10,
+    text: fmtValue(state.mode, value),
+    units: state.units,
+    ts: Date.now(),
+  };
+  state.saved.push(item);
+  persistHistory();
+  renderHistory();
+  haptic(24);
+  toast('Saved on this phone.');
+  clearPoints();
+  el.addBtn.disabled = false;
+}
+
+function toggleUnits() {
+  state.units = state.units === 'metric' ? 'imperial' : 'metric';
+  localStorage.setItem(LS_UNITS, state.units);
+  syncUnits();
+  renderHistory();
+  updateScene();
+}
+
+el.startBtn.addEventListener('click', startAR);
+el.demoBtn.addEventListener('click', startDemo);
+el.stopBtn.addEventListener('click', () => {
+  if (state.demo) { stopDemo(); return; }
+  state.session?.end().catch(() => {});
+});
+el.addBtn.addEventListener('click', placePoint);
+el.undoBtn.addEventListener('click', undoPoint);
+el.clearBtn.addEventListener('click', () => { clearPoints(); toast('Cleared.'); });
+el.saveBtn.addEventListener('click', saveMeasurement);
+el.newBtn.addEventListener('click', () => { clearPoints(); toast('New measurement.'); });
+el.unitsBtn.addEventListener('click', toggleUnits);
+el.unitsBtnAr.addEventListener('click', toggleUnits);
+el.gateClose.addEventListener('click', () => el.gate.classList.remove('on'));
+el.clearAllBtn.addEventListener('click', () => {
+  if (!state.saved.length) return;
+  state.saved = [];
+  persistHistory();
+  renderHistory();
+  toast('History cleared.');
+});
+for (const b of el.modes) b.addEventListener('click', () => modeSet(b.dataset.mode));
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+/* ---------------------------- boot ---------------------------- */
+
+syncUnits();
+loadHistory();
+renderHistory();
+
+function offerPreview() { el.demoBtn.hidden = false; }
+
+if (!navigator.xr) {
+  el.startHint.textContent = 'This browser has no WebXR — open the page in Chrome on Android to measure.';
+  offerPreview();
+} else {
+  navigator.xr.isSessionSupported('immersive-ar').then((ok) => {
+    if (!ok) {
+      el.startHint.textContent = 'This device refused an AR session — install Google Play Services for AR, then reload.';
+      offerPreview();
+    }
+  }).catch(() => offerPreview());
+}
+
+/* service worker: offline shell */
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .then(() => {
+        el.offlineBadge.textContent = '✓ Works offline';
+        el.offlineBadge.classList.remove('pending');
+      })
+      .catch(() => {
+        el.offlineBadge.textContent = 'Offline cache unavailable';
+      });
+  });
+} else {
+  el.offlineBadge.textContent = 'Offline cache needs https';
+}
+</script>
+</body>
+</html>
