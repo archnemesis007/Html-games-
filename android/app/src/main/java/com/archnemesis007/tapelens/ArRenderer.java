@@ -17,6 +17,7 @@ import com.google.ar.core.Camera;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.DepthPoint;
 import com.google.ar.core.Frame;
+import com.google.ar.core.HitResult;
 import com.google.ar.core.Plane;
 import com.google.ar.core.Point;
 import com.google.ar.core.Pose;
@@ -269,9 +270,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
 
         activeSession.setCameraTextureName(backgroundTextureId);
-        activeSession.update();
 
-        Frame frame = activeSession.getFrame();
+        // ARCore 1.41: update() returns the frame (there is no Session.getFrame()).
+        Frame frame = activeSession.update();
         if (frame == null) {
             return;
         }
@@ -408,8 +409,11 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         boolean haveFallback = false;
 
         try {
-            var hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f);
-            for (var hit : hits) {
+            // hitTest returns a raw List in 1.41; the element type is HitResult.
+            @SuppressWarnings("unchecked")
+            java.util.List<HitResult> hits =
+                    (java.util.List<HitResult>) frame.hitTest(viewportWidth / 2f, viewportHeight / 2f);
+            for (HitResult hit : hits) {
                 Trackable trackable = hit.getTrackable();
                 if (trackable instanceof Plane) {
                     if (!((Plane) trackable).isPoseInPolygon(hit.getHitPose())) {

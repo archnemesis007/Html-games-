@@ -182,8 +182,16 @@ jobs:
               n.split('/')[-1] for n in names if 'Hit' in n.split('/')[-1])[:400])
 
           for cls, wanted in [
-              ('com/google/ar/core/Session.class', ('update', 'getFrame', 'createAnchor')),
-              ('com/google/ar/core/Frame.class', ('hitTest', 'getCamera', 'transformCoordinates2d')),
+              ('com/google/ar/core/HitResult.class', ('',)),
+              ('com/google/ar/core/Camera.class', ('getProjectionMatrix', 'getViewMatrix', 'getTrackingState')),
+              ('com/google/ar/core/Pose.class', ('getTranslation', 'getRotationQuaternion')),
+              ('com/google/ar/core/Config.class', ('setPlaneFindingMode', 'setDepthMode', 'setFocusMode',
+                                                    'setUpdateMode', 'setLightEstimationMode')),
+              ('com/google/ar/core/Plane.class', ('isPoseInPolygon',)),
+              ('com/google/ar/core/Point.class', ('getOrientationMode',)),
+              ('com/google/ar/core/Anchor.class', ('getPose', 'detach', 'getTrackingState')),
+              ('com/google/ar/core/Session.class', ('resume', 'pause', 'close', 'setCameraTextureName',
+                                                     'setDisplayGeometry', 'configure', 'createAnchor')),
           ]:
               if cls not in names:
                   print('::error title=Missing class::' + cls)
