@@ -143,6 +143,7 @@ tools/make-icons.py   regenerates the icons (stdlib only)
 | 4 Offline + installable | Done — signed APK `tapelens-v2` published from CI: 854,510 bytes, 8 native libs, `apksigner` clean, **no INTERNET permission**. |
 | 5 Chrome hand-off | **Removed.** It was the v1 workaround; v2 is native. |
 | 6 Accuracy & feel (v3) | Done — hold-to-settle median, draggable aim + 3× loupe, haptic tick, device calibration, copy, share, photo capture. |
+| 6b Tap-to-measure (v4) | Done — tap two spots on the image; `sampleHit(frame, x, y, wantsFloor)` is shared with the ring path via `placePoint()`. |
 | 7 More modes (v4) | Next — polygon perimeter + area, volume, level/slope, diameter. |
 | 8 Camera pack (v5) | Next — torch, camera-config selection, pinch zoom, grid. |
 

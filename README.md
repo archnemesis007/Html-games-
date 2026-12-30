@@ -4,8 +4,8 @@ A personal measuring tool for Android: point the ring at a surface, tap ＋, and
 length. **No browser, no hosting, no account, no internet permission.** Everything —
 camera, ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v3/app-release.apk>
-(`sha256 55a8e3a4…be9c45daa`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v4/app-release.apk>
+(`sha256 934187a2…2cfaeb7c`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — the CI signs every build with the same key.
 
 ## Modes
@@ -31,6 +31,18 @@ The first version ran the measuring in Chrome via WebXR. Two problems with that,
 Talking to ARCore directly removes both: the camera frame goes straight into an OpenGL
 surface at display resolution, with auto-focus, HDR light estimation, depth, and
 latest-camera-image update mode. The UI is drawn on top of that surface.
+
+## Two ways to put a point down
+
+| | Ring + ＋ | Tap on the image |
+|---|---|---|
+| Gesture | aim by moving the phone, press the big button | tap the spot with a finger |
+| Precision | best — no finger over the target | ~1 cm worse: the fingertip covers the spot |
+| Speed | slower (you aim, then press) | two taps and it is done |
+| Use it for | room measurements, anything exact | quick readings, far corners, awkward angles |
+
+Both paths do exactly the same thing afterwards: hit test → anchor → the same maths,
+the same floor/vertical rules, the same undo.
 
 ## Accuracy features
 
@@ -110,6 +122,18 @@ App code: yours. ARCore is Google's SDK, used under its own terms.
 ---
 
 # Appendix — the earlier web version (not installed on the phone)
+
+## Two ways to put a point down
+
+| | Ring + ＋ | Tap on the image |
+|---|---|---|
+| Gesture | aim by moving the phone, press the big button | tap the spot with a finger |
+| Precision | best — no finger over the target | ~1 cm worse: the fingertip covers the spot |
+| Speed | slower (you aim, then press) | two taps and it is done |
+| Use it for | room measurements, anything exact | quick readings, far corners, awkward angles |
+
+Both paths do exactly the same thing afterwards: hit test → anchor → the same maths,
+the same floor/vertical rules, the same undo.
 
 ## Accuracy features
 
