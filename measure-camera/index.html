@@ -440,6 +440,7 @@ function showGate(reason, err) {
              <ul>
                <li>Install or update <b>Google Play Services for AR</b> from the Play Store.</li>
                <li>Camera permission must be allowed for Chrome.</li>
+               ${location.protocol === 'file:' ? '<li>AR is sometimes blocked for pages opened from Downloads — host this file on any https address and reload.</li>' : ''}
                ${embedded ? '<li>This page is inside an embedded frame — open it in its own browser tab.</li>' : ''}
                <li>Check the phone is on ARCore's supported list.</li>
              </ul>`,
@@ -1049,8 +1050,21 @@ if (!navigator.xr) {
   }).catch(() => offerPreview());
 }
 
+/* Test seam: tools/test-measure.mjs flips this to reach the internals. No effect in normal use. */
+if (globalThis.__TAPELENS_TEST__) {
+  globalThis.__T = {
+    state, el, camera, world, renderer,
+    buildVisuals, updateScene, pickHit, placePoint, addMarker, clearPoints,
+    fmtHeight, fmtDistance, saveMeasurement, modeSet, onSessionEnd, undoPoint,
+  };
+}
+
 /* service worker: offline shell */
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
+if (location.protocol === 'file:') {
+  // A local single-file build is already offline — nothing to cache.
+  el.offlineBadge.textContent = '✓ Local file — always offline';
+  el.offlineBadge.classList.remove('pending');
+} else if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js')
       .then(() => navigator.serviceWorker.ready)

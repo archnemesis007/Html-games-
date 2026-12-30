@@ -44,7 +44,27 @@ measure-camera/
 └── NOTES.md                 accuracy log
 tools/make-icons.py          regenerates the icons (stdlib only)
 tools/test-measure.mjs       headless tests for the measuring logic
+tools/build-single.mjs       builds dist/tapelens.html (single self-contained file)
+dist/tapelens.html           the phone-ready build — copy this one to the phone
 ```
+
+## Getting it onto the phone (no hosting needed)
+
+```bash
+node tools/build-single.mjs      # → dist/tapelens.html  (one file, 712 KB, zero external requests)
+```
+
+`dist/tapelens.html` is committed, so you can also just download it straight from the repo. It inlines the
+CSS, the app and three.js — no imports, no service worker, no network.
+
+1. Copy that one file to the phone (USB cable, Google Drive, Telegram-to-self, email-to-self — anything).
+2. Open it with **Chrome**: Files app → tap `tapelens.html` → *Open with Chrome*, or paste
+   `file:///sdcard/Download/tapelens.html` into Chrome's address bar.
+3. Tap **Start measuring**.
+
+If Chrome refuses the AR session for a `file://` page (some builds do), put the same file on any https host
+— that's the only thing WebXR is strict about. A GitHub Pages branch, Netlify Drop, Cloudflare Pages, or any
+static host all work; you only need the https address, not a build step.
 
 ## Running it
 
@@ -88,7 +108,8 @@ hit picking (floor vs wall), the ΔY maths, scene geometry, labels, units, undo 
 real app module with a stubbed DOM and renderer while three.js runs for real:
 
 ```bash
-node tools/test-measure.mjs        # 35 assertions, no browser, no camera
+node tools/test-measure.mjs                     # 35 assertions against the source app
+node tools/test-measure.mjs dist/tapelens.html  # the same 35 against the single-file build
 ```
 
 What it can't cover: the ARCore session itself. That needs the phone.

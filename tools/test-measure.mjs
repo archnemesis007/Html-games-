@@ -19,6 +19,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(HERE, '..', 'measure-camera');
 const THREE_PATH = join(APP, 'vendor', 'three.module.min.js');
 
+// node tools/test-measure.mjs [path/to/app.html]   (default: the source app)
+const TARGET = process.argv[2] ? resolve(process.argv[2]) : join(APP, 'index.html');
+
 /* ------------------------------- stubs ------------------------------- */
 
 const ctx2d = new Proxy({}, {
@@ -81,7 +84,8 @@ globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(0), 0);
 
 /* --------------------- build a testable app copy --------------------- */
 
-const html = readFileSync(join(APP, 'index.html'), 'utf8');
+globalThis.__TAPELENS_TEST__ = true;
+const html = readFileSync(TARGET, 'utf8');
 const inline = html.match(/<script type="module">([\s\S]*?)<\/script>/);
 if (!inline) throw new Error('could not find the module script in index.html');
 
@@ -103,18 +107,13 @@ let js = inline[1]
     };`,
   );
 
-js += `
-globalThis.__T = {
-  state, el, camera, world, buildVisuals, updateScene, pickHit, placePoint, addMarker,
-  clearPoints, fmtHeight, fmtDistance, saveMeasurement, modeSet, onSessionEnd, undoPoint,
-};
-`;
-
 const dir = mkdtempSync(join(tmpdir(), 'tapelens-'));
 const testable = join(dir, 'app.mjs');
 writeFileSync(testable, js);
 
-const T = (await import(pathToFileURL(testable).href), globalThis.__T);
+await import(pathToFileURL(testable).href);
+const T = globalThis.__T;
+if (!T) throw new Error('the app did not expose its test seam (__TAPELENS_TEST__)');
 const THREE = await import(pathToFileURL(THREE_PATH).href);
 const S = T.state;
 
@@ -249,5 +248,5 @@ T.onSessionEnd();
 ok('points, visuals and markers all cleared', S.points.length === 0 && S.visuals === null && S.markers.length === 0);
 ok('scene group empty again', T.world.children.length === 0, T.world.children.length);
 
-console.log(`\n${pass} passed, ${fail} failed\n`);
+console.log(`\n${pass} passed, ${fail} failed  \u2014  target: ${TARGET}\n`);
 process.exit(fail ? 1 : 0);
