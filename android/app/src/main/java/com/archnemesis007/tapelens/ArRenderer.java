@@ -24,6 +24,7 @@ import com.google.ar.core.Pose;
 import com.google.ar.core.Session;
 import com.google.ar.core.Trackable;
 import com.google.ar.core.TrackingState;
+import com.google.ar.core.exceptions.CameraNotAvailableException;
 
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
@@ -272,7 +273,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         activeSession.setCameraTextureName(backgroundTextureId);
 
         // ARCore 1.41: update() returns the frame (there is no Session.getFrame()).
-        Frame frame = activeSession.update();
+        Frame frame;
+        try {
+            frame = activeSession.update();
+        } catch (CameraNotAvailableException e) {
+            return;
+        }
         if (frame == null) {
             return;
         }
