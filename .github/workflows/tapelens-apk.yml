@@ -127,12 +127,20 @@ jobs:
             rm -rf /tmp/a && mkdir -p /tmp/a
             unzip -o -q "$AAR" classes.jar -d /tmp/a || echo "::error title=AAR::no classes.jar inside"
             if [ -f /tmp/a/classes.jar ]; then
-              echo "::notice title=ar/core classes::$(unzip -l /tmp/a/classes.jar | grep -c 'com/google/ar/core/.*\.class')"
-              echo "::notice title=sample::$(unzip -l /tmp/a/classes.jar | grep -o 'com/google/ar/core/[A-Za-z]*\.class' | head -14 | tr '\n' ' ')"
+              unzip -l /tmp/a/classes.jar > /tmp/a/list.txt
+              echo "::notice title=total classes::$(grep -c '\.class$' /tmp/a/list.txt)"
+              echo "::notice title=uppercase-named::$(grep -cE 'com/google/ar/core/[A-Z][A-Za-z]+\.class' /tmp/a/list.txt)"
+              echo "::notice title=real names::$(grep -oE 'com/google/ar/core/[A-Z][A-Za-z]+\.class' /tmp/a/list.txt | head -20 | tr '\n' ' ')"
+              for n in Session Frame Anchor Pose Config Camera Plane Trackable DepthPoint ArCoreApk HitTestResult; do
+                if grep -q "com/google/ar/core/$n\.class" /tmp/a/list.txt; then
+                  echo "::notice title=has::$n"
+                else
+                  echo "::error title=MISSING::$n"
+                fi
+              done
+              echo "::notice title=top level dirs::$(unzip -l /tmp/a/classes.jar | awk '{print $4}' | grep -v '^$' | cut -d/ -f1 | sort -u | head -10 | tr '\n' ' ')"
             fi
           fi
-          ./gradlew -q :app:dependencies --configuration releaseCompileClasspath 2>&1 \
-            | grep -i "google.ar" | head -3 | while IFS= read -r line; do echo "::notice title=resolved::${line}"; done
 
       - name: Verify signature
         run: |
