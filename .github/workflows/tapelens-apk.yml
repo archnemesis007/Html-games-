@@ -86,6 +86,18 @@ jobs:
           echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
           echo "::notice title=Version::$TAG (name $VNAME, code ${{ github.run_number }})"
 
+      # Ground truth about the ARCore API surface: the build logs are not fetchable
+      # from this sandbox, so the class list is published as annotations instead.
+      - name: Inspect ARCore dependency
+        run: |
+          AAR=$(find ~/.gradle/caches -name "core-*.aar" 2>/dev/null | head -1)
+          echo "::notice title=ARCore AAR::${AAR:-not found yet}"
+          if [ -n "$AAR" ]; then
+            unzip -o -q "$AAR" classes.jar -d /tmp/arcore 2>/dev/null \
+              && unzip -l /tmp/arcore/classes.jar | grep -i "com/google/ar/core/HitTest" \
+              | head -5 | awk '{print "::notice title=ARCore class::" $4}'
+          fi
+
       - name: Assemble release APK
         working-directory: android
         env:
@@ -98,8 +110,8 @@ jobs:
           if [ $STATUS -ne 0 ]; then
             # Logs are not retrievable from this sandbox, but annotations are — so the
             # compiler errors are echoed as annotations on the run.
-            grep -E "error:|^e: |Could not (find|resolve)|FAILURE:|What went wrong|> Task .* FAILED" gradle.log \
-              | head -30 | while IFS= read -r line; do echo "::error title=Compile::${line}"; done
+            grep -E -A2 "error:|^e: |Could not (find|resolve)|What went wrong" gradle.log \
+              | head -45 | while IFS= read -r line; do echo "::error title=Compile::${line}"; done
             tail -25 gradle.log | while IFS= read -r line; do echo "::error title=Gradle::${line}"; done
             exit 1
           fi

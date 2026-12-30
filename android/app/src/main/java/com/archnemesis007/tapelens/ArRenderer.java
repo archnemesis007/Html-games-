@@ -17,7 +17,6 @@ import com.google.ar.core.Camera;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.DepthPoint;
 import com.google.ar.core.Frame;
-import com.google.ar.core.HitTestResult;
 import com.google.ar.core.Plane;
 import com.google.ar.core.Point;
 import com.google.ar.core.Pose;
@@ -136,7 +135,17 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private volatile boolean pendingUnits;
     private volatile int pendingMode = -1;
 
-    private volatile HitTestResult lastHit;
+    private final float[] hitTranslation = new float[3];
+    private final float[] hitRotation = new float[4];
+    private volatile boolean hitValid;
+    private volatile boolean hitHorizontal;
+
+    // scratch space for hit-test selection (fields, so nothing allocates per frame)
+    private final float[] bestT = new float[3];
+    private final float[] bestR = new float[4];
+    private final float[] fallbackT = new float[3];
+    private final float[] fallbackR = new float[4];
+
     private volatile int hitState = ReticleView.STATE_OFF;
 
     private int backgroundProgram;
@@ -185,7 +194,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         this.session = newSession;
         this.displayRotation = rotation;
         this.displayGeometryDirty = true;
-        this.lastHit = null;
+        this.hitValid = false;
         this.hitState = ReticleView.STATE_OFF;
     }
 
@@ -281,7 +290,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             updateHitTest(frame);
             updateAnchorPositions();
         } else {
-            lastHit = null;
+            hitValid = false;
             hitState = ReticleView.STATE_OFF;
         }
 
@@ -332,33 +341,30 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     }
 
     private void handleAdd() {
-        HitTestResult hit = lastHit;
-        if (hit == null) {
-            toast("No surface under the ring — move a little and aim again.");
+        if (!hitValid) {
+            toast("No surface under the ring \u2014 move a little and aim again.");
             return;
         }
-        Pose pose = hit.getHitPose();
-        pose.getTranslation(translation, 0);
-        pose.getRotationQuaternion(rotationQuaternion, 0);
-        boolean horizontal = Math.abs(Projector.upAxisY(
-                rotationQuaternion[0], rotationQuaternion[1],
-                rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
-
-        boolean added = engine.addPoint(translation[0], translation[1], translation[2], horizontal);
+        float[] position = {hitTranslation[0], hitTranslation[1], hitTranslation[2]};
+        boolean added = engine.addPoint(position[0], position[1], position[2], hitHorizontal);
         if (!added) {
             if (engine.wantsFloorNow()) {
                 toast("That looks like a wall. Point the ring at the floor by their feet.");
             } else {
-                toast("That is enough points — tap Save.");
+                toast("That is enough points \u2014 tap Save.");
             }
             return;
         }
 
         Anchor anchor = null;
-        try {
-            anchor = hit.createAnchor();
-        } catch (RuntimeException ignored) {
-            // The point still stands even if the anchor could not be created.
+        Session activeSession = session;
+        if (activeSession != null) {
+            try {
+                float[] rotation = {hitRotation[0], hitRotation[1], hitRotation[2], hitRotation[3]};
+                anchor = activeSession.createAnchor(new Pose(position, rotation));
+            } catch (RuntimeException ignored) {
+                // The point still stands even if the anchor could not be created.
+            }
         }
         anchors.add(anchor);
         publishHud(true);
@@ -396,60 +402,74 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     /* --------------------------- ARCore work --------------------------- */
 
     private void updateHitTest(Frame frame) {
-        List<HitTestResult> hits;
+        boolean wantsFloor = engine.wantsFloorNow();
+        boolean haveBest = false;
+        boolean bestHorizontal = false;
+        boolean haveFallback = false;
+
         try {
-            hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f);
+            var hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f);
+            for (var hit : hits) {
+                Trackable trackable = hit.getTrackable();
+                if (trackable instanceof Plane) {
+                    if (!((Plane) trackable).isPoseInPolygon(hit.getHitPose())) {
+                        continue;
+                    }
+                } else if (trackable instanceof Point) {
+                    if (((Point) trackable).getOrientationMode()
+                            != Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) {
+                        continue;
+                    }
+                } else if (!(trackable instanceof DepthPoint)) {
+                    continue;
+                }
+
+                Pose pose = hit.getHitPose();
+                pose.getRotationQuaternion(rotationQuaternion, 0);
+                boolean horizontal = Math.abs(Projector.upAxisY(
+                        rotationQuaternion[0], rotationQuaternion[1],
+                        rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
+
+                if (!haveBest) {
+                    pose.getTranslation(bestT, 0);
+                    System.arraycopy(rotationQuaternion, 0, bestR, 0, 4);
+                    haveBest = true;
+                    bestHorizontal = horizontal;
+                }
+                if (wantsFloor && !horizontal) {
+                    if (!haveFallback) {
+                        pose.getTranslation(fallbackT, 0);
+                        System.arraycopy(rotationQuaternion, 0, fallbackR, 0, 4);
+                        haveFallback = true;
+                    }
+                    continue;
+                }
+                if (horizontal || !wantsFloor) {
+                    pose.getTranslation(bestT, 0);
+                    System.arraycopy(rotationQuaternion, 0, bestR, 0, 4);
+                    bestHorizontal = horizontal;
+                    break;
+                }
+            }
         } catch (RuntimeException e) {
-            lastHit = null;
+            hitValid = false;
             hitState = ReticleView.STATE_OFF;
             return;
         }
 
-        boolean wantsFloor = engine.wantsFloorNow();
-        HitTestResult fallback = null;
-        HitTestResult chosen = null;
-        boolean chosenHorizontal = false;
-
-        for (HitTestResult hit : hits) {
-            Trackable trackable = hit.getTrackable();
-            if (trackable instanceof Plane) {
-                if (!((Plane) trackable).isPoseInPolygon(hit.getHitPose())) {
-                    continue;
-                }
-            } else if (trackable instanceof Point) {
-                if (((Point) trackable).getOrientationMode()
-                        != Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) {
-                    continue;
-                }
-            } else if (!(trackable instanceof DepthPoint)) {
-                continue;
-            }
-
-            hit.getHitPose().getRotationQuaternion(rotationQuaternion, 0);
-            boolean horizontal = Math.abs(Projector.upAxisY(
-                    rotationQuaternion[0], rotationQuaternion[1],
-                    rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
-
-            if (wantsFloor && !horizontal) {
-                if (fallback == null) {
-                    fallback = hit;
-                }
-                continue;
-            }
-            chosen = hit;
-            chosenHorizontal = horizontal;
-            break;
-        }
-
-        if (chosen == null && fallback != null) {
-            chosen = fallback;
-            chosenHorizontal = false;
-        }
-
-        lastHit = chosen;
-        if (chosen == null) {
+        if (!haveBest) {
+            hitValid = false;
             hitState = ReticleView.STATE_OFF;
-        } else if (wantsFloor && !chosenHorizontal) {
+            return;
+        }
+
+        // A wall is still a hit, just not a floor — keep it so the user sees why.
+        System.arraycopy(bestT, 0, hitTranslation, 0, 3);
+        System.arraycopy(bestR, 0, hitRotation, 0, 4);
+        hitHorizontal = bestHorizontal;
+        hitValid = true;
+
+        if (wantsFloor && !bestHorizontal) {
             hitState = ReticleView.STATE_WARN;
         } else {
             hitState = ReticleView.STATE_READY;
