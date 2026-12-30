@@ -2,6 +2,7 @@ package com.archnemesis007.tapelens;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
@@ -26,8 +27,11 @@ import com.google.ar.core.Trackable;
 import com.google.ar.core.TrackingState;
 import com.google.ar.core.exceptions.CameraNotAvailableException;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import javax.microedition.khronos.egl.EGLConfig;
@@ -48,6 +52,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         void onToast(String message);
 
         void onSaved(String modeName, String valueText, long timestamp);
+
+        /** A point really landed — the cue for a haptic tick. */
+        void onPointAdded();
+
+        /** A camera frame was read back for the photo button. */
+        void onCaptureReady(Bitmap bitmap);
     }
 
     static final class HudState {
@@ -78,6 +88,30 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                     + "uniform samplerExternalOES u_Texture;\n"
                     + "varying vec2 v_TexCoord;\n"
                     + "void main() {\n"
+                    + "  gl_FragColor = texture2D(u_Texture, v_TexCoord);\n"
+                    + "}\n";
+
+    private static final String VERTEX_LOUPE =
+            "attribute vec2 a_Position;\n"
+                    + "attribute vec2 a_TexCoord;\n"
+                    + "attribute vec2 a_Local;\n"
+                    + "varying vec2 v_TexCoord;\n"
+                    + "varying vec2 v_Local;\n"
+                    + "void main() {\n"
+                    + "  gl_Position = vec4(a_Position, 0.0, 1.0);\n"
+                    + "  v_TexCoord = a_TexCoord;\n"
+                    + "  v_Local = a_Local;\n"
+                    + "}\n";
+
+    /** A circular magnifier: the camera look at 3x, clipped to a disc. */
+    private static final String FRAGMENT_LOUPE =
+            "#extension GL_OES_EGL_image_external : require\n"
+                    + "precision mediump float;\n"
+                    + "uniform samplerExternalOES u_Texture;\n"
+                    + "varying vec2 v_TexCoord;\n"
+                    + "varying vec2 v_Local;\n"
+                    + "void main() {\n"
+                    + "  if (distance(v_Local, vec2(0.5, 0.5)) > 0.5) discard;\n"
                     + "  gl_FragColor = texture2D(u_Texture, v_TexCoord);\n"
                     + "}\n";
 
@@ -131,6 +165,20 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private boolean trackingNow;
 
     private volatile boolean pendingAdd;
+    private volatile boolean pendingBeginGather;
+    private volatile boolean pendingEndGather;
+    private volatile boolean pendingCapture;
+    private volatile float pendingScale = Float.NaN;
+    private volatile int aimOffsetX;
+    private volatile int aimOffsetY;
+
+    /** Samples gathered while the plus button is held, for the median position. */
+    private final float[] gatherX = new float[64];
+    private final float[] gatherY = new float[64];
+    private final float[] gatherZ = new float[64];
+    private int gatherCount;
+    private final float[] gatherR = new float[4];
+    private boolean gatherHorizontal;
     private volatile boolean pendingUndo;
     private volatile boolean pendingClear;
     private volatile boolean pendingSave;
@@ -160,6 +208,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private int solidPositionHandle;
     private int solidColorHandle;
 
+    private int loupeProgram;
+    private int loupePositionHandle;
+    private int loupeTexCoordHandle;
+    private int loupeLocalHandle;
+    private int loupeTextureHandle;
+
     private int labelProgram;
     private int labelPositionHandle;
     private int labelTexCoordHandle;
@@ -172,6 +226,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private final FloatBuffer solidVertices =
             GlUtil.emptyFloatBuffer(MAX_SOLID_VERTICES * SOLID_FLOATS_PER_VERTEX);
     private final FloatBuffer labelVertices = GlUtil.emptyFloatBuffer(6 * LABEL_FLOATS_PER_VERTEX);
+    // 6 vertices, each: x, y, u, v, localX, localY
+    private final FloatBuffer loupeVertices = GlUtil.emptyFloatBuffer(6 * 6);
+    private final FloatBuffer loupeSource = GlUtil.emptyFloatBuffer(8);
+    private final FloatBuffer loupeTexCoords = GlUtil.emptyFloatBuffer(8);
 
     private final float[] viewMatrix = new float[16];
     private final float[] projectionMatrix = new float[16];
@@ -224,6 +282,31 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         pendingMode = mode;
     }
 
+    /** Hold-to-settle starts: forget earlier samples. */
+    void beginGather() {
+        pendingBeginGather = true;
+    }
+
+    /** Hold-to-settle ends: place the point from the median of what was gathered. */
+    void endGather() {
+        pendingEndGather = true;
+    }
+
+    void requestCapture() {
+        pendingCapture = true;
+    }
+
+    /** Device calibration: lengths are multiplied by this before they are shown. */
+    void requestSetScale(float scale) {
+        pendingScale = scale;
+    }
+
+    /** Aim correction in pixels from the centre of the view. */
+    void setAimOffset(int dx, int dy) {
+        aimOffsetX = dx;
+        aimOffsetY = dy;
+    }
+
     /* --------------------------- GL lifecycle --------------------------- */
 
     @Override
@@ -246,6 +329,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         labelTextureHandle = GLES20.glGetUniformLocation(labelProgram, "u_Texture");
         labelTextureId = GlUtil.createImageTexture();
         labelText = "";
+
+        loupeProgram = GlUtil.createProgram(VERTEX_LOUPE, FRAGMENT_LOUPE);
+        loupePositionHandle = GLES20.glGetAttribLocation(loupeProgram, "a_Position");
+        loupeTexCoordHandle = GLES20.glGetAttribLocation(loupeProgram, "a_TexCoord");
+        loupeLocalHandle = GLES20.glGetAttribLocation(loupeProgram, "a_Local");
+        loupeTextureHandle = GLES20.glGetUniformLocation(loupeProgram, "u_Texture");
     }
 
     @Override
@@ -303,11 +392,27 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
         drawOverlay();
         publishHud(false);
+        // The photo is taken before the magnifier is drawn: it is an aiming aid, not content.
+        maybeCapture();
+        drawLoupe(frame);
     }
 
     /* --------------------------- command handling (GL thread) --------------------------- */
 
     private void applyPendingCommands() {
+        if (!Float.isNaN(pendingScale)) {
+            engine.setScale(pendingScale);
+            pendingScale = Float.NaN;
+            publishHud(true);
+        }
+        if (pendingBeginGather) {
+            pendingBeginGather = false;
+            gatherCount = 0;
+        }
+        if (pendingEndGather) {
+            pendingEndGather = false;
+            pendingAdd = true;
+        }
         int mode = pendingMode;
         if (mode >= 0) {
             pendingMode = -1;
@@ -352,8 +457,24 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             toast("No surface under the ring \u2014 move a little and aim again.");
             return;
         }
-        float[] position = {hitTranslation[0], hitTranslation[1], hitTranslation[2]};
-        boolean added = engine.addPoint(position[0], position[1], position[2], hitHorizontal);
+        float px = hitTranslation[0];
+        float py = hitTranslation[1];
+        float pz = hitTranslation[2];
+        boolean horizontal = hitHorizontal;
+        float[] rotation = hitRotation;
+
+        // Hold-to-settle: with a handful of samples from the last second, the median of
+        // each axis beats whatever the final frame happened to say.
+        if (gatherCount >= 3) {
+            px = median(gatherX, gatherCount);
+            py = median(gatherY, gatherCount);
+            pz = median(gatherZ, gatherCount);
+            horizontal = gatherHorizontal;
+            rotation = gatherR;
+        }
+
+        float[] position = {px, py, pz};
+        boolean added = engine.addPoint(px, py, pz, horizontal);
         if (!added) {
             if (engine.wantsFloorNow()) {
                 toast("That looks like a wall. Point the ring at the floor by their feet.");
@@ -367,14 +488,24 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         Session activeSession = session;
         if (activeSession != null) {
             try {
-                float[] rotation = {hitRotation[0], hitRotation[1], hitRotation[2], hitRotation[3]};
-                anchor = activeSession.createAnchor(new Pose(position, rotation));
+                float[] quaternion = {rotation[0], rotation[1], rotation[2], rotation[3]};
+                anchor = activeSession.createAnchor(new Pose(position, quaternion));
             } catch (RuntimeException ignored) {
                 // The point still stands even if the anchor could not be created.
             }
         }
         anchors.add(anchor);
+        notifyPointAdded();
         publishHud(true);
+    }
+
+    private void notifyPointAdded() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onPointAdded();
+            }
+        });
     }
 
     private void handleSave() {
@@ -416,9 +547,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
         try {
             // hitTest returns a raw List in 1.41; the element type is HitResult.
+            // The aim point is the centre of the view plus whatever nudge the user dragged.
+            float aimX = clamp(viewportWidth / 2f + aimOffsetX, 1f, viewportWidth - 1f);
+            float aimY = clamp(viewportHeight / 2f + aimOffsetY, 1f, viewportHeight - 1f);
             @SuppressWarnings("unchecked")
             java.util.List<HitResult> hits =
-                    (java.util.List<HitResult>) frame.hitTest(viewportWidth / 2f, viewportHeight / 2f);
+                    (java.util.List<HitResult>) frame.hitTest(aimX, aimY);
             for (HitResult hit : hits) {
                 Trackable trackable = hit.getTrackable();
                 if (trackable instanceof Plane) {
@@ -483,7 +617,31 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             hitState = ReticleView.STATE_WARN;
         } else {
             hitState = ReticleView.STATE_READY;
+            recordGatherSample();
         }
+    }
+
+    /** Keeps the last second of accepted hits so a held tap can take their median. */
+    private void recordGatherSample() {
+        if (gatherCount < gatherX.length) {
+            gatherX[gatherCount] = hitTranslation[0];
+            gatherY[gatherCount] = hitTranslation[1];
+            gatherZ[gatherCount] = hitTranslation[2];
+            gatherCount++;
+        }
+        System.arraycopy(hitRotation, 0, gatherR, 0, 4);
+        gatherHorizontal = hitHorizontal;
+    }
+
+    private static float clamp(float value, float low, float high) {
+        return value < low ? low : (value > high ? high : value);
+    }
+
+    private static float median(float[] values, int count) {
+        float[] copy = new float[count];
+        System.arraycopy(values, 0, copy, 0, count);
+        Arrays.sort(copy);
+        return copy[count / 2];
     }
 
     private void updateAnchorPositions() {
@@ -797,6 +955,149 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     }
 
     /* --------------------------- HUD publishing --------------------------- */
+
+    /* --------------------------- magnifier + photo --------------------------- */
+
+    /**
+     * The magnifier: a disc of the camera at 3x, drawn above the ring, showing the patch of
+     * surface the ring is actually on. It cannot change the measurement by itself — it makes
+     * a 2 mm miss visible, which is what "aim carefully" means in practice.
+     */
+    private void drawLoupe(Frame frame) {
+        if (viewportWidth <= 0 || viewportHeight <= 0 || loupeProgram == 0) {
+            return;
+        }
+        float aimX = clamp(viewportWidth / 2f + aimOffsetX, 1f, viewportWidth - 1f);
+        float aimY = clamp(viewportHeight / 2f + aimOffsetY, 1f, viewportHeight - 1f);
+
+        float half = Math.min(viewportWidth, viewportHeight) * 0.105f;
+        if (half < 40f) {
+            return;
+        }
+        // Above the ring normally, below it when the ring is near the top of the screen.
+        float centerY = aimY - half * 2.4f;
+        if (centerY - half < half * 0.15f) {
+            centerY = aimY + half * 2.4f;
+        }
+
+        float left = aimX - half;
+        float right = aimX + half;
+        float top = centerY - half;
+        float bottom = centerY + half;
+
+        // Source patch is a third of the drawn disc, so the loupe magnifies 3x.
+        float srcHalf = half / 3f;
+        float srcLeft = clamp(aimX - srcHalf, 0f, viewportWidth);
+        float srcRight = clamp(aimX + srcHalf, 0f, viewportWidth);
+        float srcTop = clamp(aimY - srcHalf, 0f, viewportHeight);
+        float srcBottom = clamp(aimY + srcHalf, 0f, viewportHeight);
+
+        loupeSource.position(0);
+        loupeSource.put(toNdcX(srcLeft)).put(toNdcY(srcTop));
+        loupeSource.put(toNdcX(srcRight)).put(toNdcY(srcTop));
+        loupeSource.put(toNdcX(srcLeft)).put(toNdcY(srcBottom));
+        loupeSource.put(toNdcX(srcRight)).put(toNdcY(srcBottom));
+        loupeSource.position(0);
+        loupeTexCoords.position(0);
+        try {
+            frame.transformCoordinates2d(Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
+                    loupeSource, Coordinates2d.TEXTURE_NORMALIZED, loupeTexCoords);
+        } catch (RuntimeException e) {
+            return;
+        }
+        float[] uv = new float[8];
+        loupeTexCoords.position(0);
+        loupeTexCoords.get(uv);
+
+        float x0 = toNdcX(left);
+        float x1 = toNdcX(right);
+        float y0 = toNdcY(top);
+        float y1 = toNdcY(bottom);
+
+        loupeVertices.clear();
+        putLoupe(x0, y0, uv[0], uv[1], 0f, 0f);
+        putLoupe(x1, y0, uv[2], uv[3], 1f, 0f);
+        putLoupe(x0, y1, uv[4], uv[5], 0f, 1f);
+        putLoupe(x1, y0, uv[2], uv[3], 1f, 0f);
+        putLoupe(x1, y1, uv[6], uv[7], 1f, 1f);
+        putLoupe(x0, y1, uv[4], uv[5], 0f, 1f);
+        loupeVertices.position(0);
+
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glUseProgram(loupeProgram);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, backgroundTextureId);
+        GLES20.glUniform1i(loupeTextureHandle, 0);
+
+        int stride = 6 * 4;
+        loupeVertices.position(0);
+        GLES20.glVertexAttribPointer(loupePositionHandle, 2, GLES20.GL_FLOAT, false, stride, loupeVertices);
+        GLES20.glEnableVertexAttribArray(loupePositionHandle);
+        loupeVertices.position(2);
+        GLES20.glVertexAttribPointer(loupeTexCoordHandle, 2, GLES20.GL_FLOAT, false, stride, loupeVertices);
+        GLES20.glEnableVertexAttribArray(loupeTexCoordHandle);
+        loupeVertices.position(4);
+        GLES20.glVertexAttribPointer(loupeLocalHandle, 2, GLES20.GL_FLOAT, false, stride, loupeVertices);
+        GLES20.glEnableVertexAttribArray(loupeLocalHandle);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6);
+
+        GLES20.glDisableVertexAttribArray(loupePositionHandle);
+        GLES20.glDisableVertexAttribArray(loupeTexCoordHandle);
+        GLES20.glDisableVertexAttribArray(loupeLocalHandle);
+        GLES20.glDepthMask(true);
+    }
+
+    private void putLoupe(float x, float y, float u, float v, float localX, float localY) {
+        loupeVertices.put(x).put(y).put(u).put(v).put(localX).put(localY);
+    }
+
+    private float toNdcX(float x) {
+        return x / viewportWidth * 2f - 1f;
+    }
+
+    private float toNdcY(float y) {
+        return 1f - y / viewportHeight * 2f;
+    }
+
+    /** Reads the framebuffer back for the photo button: camera + lines + labels, no HUD. */
+    private void maybeCapture() {
+        if (!pendingCapture) {
+            return;
+        }
+        pendingCapture = false;
+        int w = viewportWidth;
+        int h = viewportHeight;
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        try {
+            ByteBuffer pixels = ByteBuffer.allocateDirect(w * h * 4);
+            pixels.order(ByteOrder.nativeOrder());
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+            pixels.position(0);
+            Bitmap raw = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            raw.copyPixelsFromBuffer(pixels);
+            Matrix flip = new Matrix();
+            flip.preScale(1f, -1f);
+            Bitmap upright = Bitmap.createBitmap(raw, 0, 0, w, h, flip, false);
+            raw.recycle();
+            deliverCapture(upright);
+        } catch (RuntimeException e) {
+            toast("Could not capture the photo.");
+        } catch (OutOfMemoryError e) {
+            toast("Not enough memory to capture that photo.");
+        }
+    }
+
+    private void deliverCapture(final Bitmap bitmap) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onCaptureReady(bitmap);
+            }
+        });
+    }
 
     private void publishHud(boolean force) {
         String value = engine.complete() ? engine.formatted() : "";

@@ -3,6 +3,8 @@
 
     <!-- The camera is the measuring instrument. Nothing is recorded or uploaded. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Haptic tick when a point lands. Install-time permission, no prompt, no data. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />

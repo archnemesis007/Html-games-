@@ -3,20 +3,36 @@ package com.archnemesis007.tapelens;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
+import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.opengl.GLSurfaceView;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.MediaStore;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -27,6 +43,9 @@ import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Config;
 import com.google.ar.core.Session;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -42,6 +61,10 @@ public class MainActivity extends Activity {
     private static final int CAMERA_PERMISSION_REQUEST = 1001;
     private static final String PREFS = "tapelens";
     private static final String PREF_HISTORY = "history";
+    private static final String PREF_SCALE = "scale";
+    private static final String PREF_TIP = "tipShown";
+    /** How far the aim point may be dragged from the centre, in dp. */
+    private static final float AIM_LIMIT_DP = 90f;
 
     private static final String BG = "#070b12";
     private static final String INK = "#eaf6ff";
@@ -64,6 +87,17 @@ public class MainActivity extends Activity {
     private Button saveButton;
     private final List<TextView> modeChips = new ArrayList<TextView>();
 
+    private Vibrator vibrator;
+    private String lastValue = "";
+    private String lastMode = "";
+
+    private float aimOffsetX;
+    private float aimOffsetY;
+    private float aimStartX;
+    private float aimStartY;
+    private float aimBaseX;
+    private float aimBaseY;
+
     private final ArRenderer.Listener rendererListener = new ArRenderer.Listener() {
         @Override
         public void onHud(ArRenderer.HudState state) {
@@ -78,8 +112,19 @@ public class MainActivity extends Activity {
         @Override
         public void onSaved(String modeName, String valueText, long timestamp) {
             appendHistory(modeName, valueText, timestamp);
+            buzz(30);
             Toast.makeText(MainActivity.this,
                     "Saved \u2014 " + modeName + " " + valueText, Toast.LENGTH_SHORT).show();
+        }
+
+        @Override
+        public void onPointAdded() {
+            buzz(16);
+        }
+
+        @Override
+        public void onCaptureReady(Bitmap bitmap) {
+            saveScreenshot(bitmap);
         }
     };
 
@@ -99,6 +144,16 @@ public class MainActivity extends Activity {
         surfaceView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
 
         setContentView(buildUi());
+
+        // Re-apply the stored calibration before the first frame is drawn.
+        renderer.requestSetScale(prefs().getFloat(PREF_SCALE, 1f));
+
+        if (!prefs().getBoolean(PREF_TIP, false)) {
+            prefs().edit().putBoolean(PREF_TIP, true).apply();
+            Toast.makeText(this,
+                    "Drag anywhere to fine-tune the aim \u00B7 tap to re-centre \u00B7 hold \uFF0B to settle",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
@@ -267,6 +322,41 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         root.addView(reticle, reticleParams);
 
+        // Drag anywhere on the empty screen to nudge the aim point; a plain tap re-centres it.
+        reticle.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        aimStartX = event.getX();
+                        aimStartY = event.getY();
+                        aimBaseX = aimOffsetX;
+                        aimBaseY = aimOffsetY;
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float limit = dp(AIM_LIMIT_DP);
+                        float dx = aimBaseX + (event.getX() - aimStartX);
+                        float dy = aimBaseY + (event.getY() - aimStartY);
+                        setAim(Math.max(-limit, Math.min(limit, dx)),
+                                Math.max(-limit, Math.min(limit, dy)));
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        float moved = Math.abs(event.getX() - aimStartX) + Math.abs(event.getY() - aimStartY);
+                        if (moved < dp(6f) && (aimOffsetX != 0f || aimOffsetY != 0f)) {
+                            setAim(0f, 0f);
+                            Toast.makeText(MainActivity.this, "Aim re-centred.", Toast.LENGTH_SHORT).show();
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_CANCEL:
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+        });
+
         // ---- top bar: units + mode chips
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -320,6 +410,18 @@ public class MainActivity extends Activity {
         historyParams.leftMargin = dp(6);
         topBar.addView(historyChip, historyParams);
 
+        TextView calibrateChip = chip("\u2699", false);
+        calibrateChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCalibration();
+            }
+        });
+        LinearLayout.LayoutParams calibrateParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        calibrateParams.leftMargin = dp(6);
+        topBar.addView(calibrateChip, calibrateParams);
+
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         topParams.gravity = Gravity.TOP;
@@ -366,6 +468,13 @@ public class MainActivity extends Activity {
         subtitleView.setGravity(Gravity.CENTER);
         resultCard.addView(subtitleView);
 
+        resultCard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyResult();
+            }
+        });
+
         saveButton = new Button(this);
         saveButton.setText("Save");
         saveButton.setTextSize(14f);
@@ -376,10 +485,31 @@ public class MainActivity extends Activity {
                 renderer.requestSave();
             }
         });
+
+        Button photoButton = new Button(this);
+        photoButton.setText("Photo");
+        photoButton.setTextSize(14f);
+        photoButton.setAllCaps(false);
+        photoButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderer.requestCapture();
+            }
+        });
+
+        LinearLayout cardRow = new LinearLayout(this);
+        cardRow.setOrientation(LinearLayout.HORIZONTAL);
+        cardRow.setGravity(Gravity.CENTER);
+        cardRow.addView(saveButton);
+        LinearLayout.LayoutParams photoParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        photoParams.leftMargin = dp(8);
+        cardRow.addView(photoButton, photoParams);
+
         LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         saveParams.topMargin = dp(8);
-        resultCard.addView(saveButton, saveParams);
+        resultCard.addView(cardRow, saveParams);
 
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -406,10 +536,27 @@ public class MainActivity extends Activity {
         addButton.setTextColor(Color.parseColor("#04121a"));
         addButton.setBackground(circle(Color.parseColor("#4ce0ff")));
         addButton.setPadding(0, 0, 0, dp(4));
-        addButton.setOnClickListener(new View.OnClickListener() {
+        // Hold to settle: samples gathered while the finger is down are reduced to a median,
+        // so hand tremor and ARCore jitter cancel instead of landing in the measurement.
+        addButton.setOnTouchListener(new View.OnTouchListener() {
             @Override
-            public void onClick(View v) {
-                renderer.requestAdd();
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        v.setAlpha(0.72f);
+                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        renderer.beginGather();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        v.setAlpha(1f);
+                        renderer.endGather();
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        v.setAlpha(1f);
+                        return true;
+                    default:
+                        return true;
+                }
             }
         });
         LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(84), dp(84));
@@ -471,8 +618,169 @@ public class MainActivity extends Activity {
             valueView.setText("\u2248 " + state.value);
             subtitleView.setText(state.subtitle);
             resultCard.setVisibility(View.VISIBLE);
+            lastValue = state.value;
+            lastMode = state.modeName;
         } else {
             resultCard.setVisibility(View.GONE);
+            lastValue = "";
+        }
+    }
+
+    /* ------------------------- aim, feel, calibration ------------------------- */
+
+    private void setAim(float dx, float dy) {
+        aimOffsetX = dx;
+        aimOffsetY = dy;
+        reticle.setOffset(dx, dy);
+        renderer.setAimOffset(Math.round(dx), Math.round(dy));
+    }
+
+    private void buzz(int millis) {
+        if (vibrator == null) {
+            vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        }
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            return;
+        }
+        try {
+            vibrator.vibrate(VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE));
+        } catch (RuntimeException ignored) {
+            // Vibration can be blocked by the system; it is only a nicety.
+        }
+    }
+
+    private void copyResult() {
+        if (lastValue.length() == 0) {
+            return;
+        }
+        String text = lastMode + " \u2248 " + lastValue;
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("TapeLens", text));
+        buzz(12);
+        Toast.makeText(this, "Copied: " + text, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showCalibration() {
+        final float current = prefs().getFloat(PREF_SCALE, 1f);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(14), dp(20), dp(2));
+
+        TextView info = new TextView(this);
+        info.setTextSize(14f);
+        info.setText("Measure something whose length you already know, then type both numbers in cm."
+                + " Every reading is corrected by that ratio.\n\nCurrent correction: "
+                + String.format(Locale.US, "%.4f", current) + "\u00D7");
+        box.addView(info);
+
+        final EditText measured = numberField("Measured on screen (cm)");
+        final EditText actual = numberField("Real length (cm)");
+        box.addView(measured);
+        box.addView(actual);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Calibrate")
+                .setView(box)
+                .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        applyCalibration(measured.getText().toString(), actual.getText().toString());
+                    }
+                })
+                .setNeutralButton("Reset", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        prefs().edit().putFloat(PREF_SCALE, 1f).apply();
+                        renderer.requestSetScale(1f);
+                        Toast.makeText(MainActivity.this, "Correction cleared.", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private EditText numberField(String hint) {
+        EditText field = new EditText(this);
+        field.setHint(hint);
+        field.setTextSize(15f);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        return field;
+    }
+
+    private void applyCalibration(String measuredText, String actualText) {
+        float measured = parseNumber(measuredText);
+        float actual = parseNumber(actualText);
+        if (measured <= 0f || actual <= 0f) {
+            Toast.makeText(this, "Both numbers are needed, in cm.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        float factor = actual / measured;
+        if (factor < 0.9f || factor > 1.1f) {
+            Toast.makeText(this, "That is over a 10% correction \u2014 check both numbers.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        prefs().edit().putFloat(PREF_SCALE, factor).apply();
+        renderer.requestSetScale(factor);
+        Toast.makeText(this, String.format(Locale.US, "Correction %.4f\u00D7 applied.", factor),
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private float parseNumber(String text) {
+        if (text == null) {
+            return 0f;
+        }
+        try {
+            return Float.parseFloat(text.trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return 0f;
+        }
+    }
+
+    /* ------------------------------ photos ------------------------------ */
+
+    private void saveScreenshot(Bitmap bitmap) {
+        String name = "TapeLens_"
+                + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".png";
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TapeLens");
+                Uri uri = getContentResolver().insert(
+                        MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+                if (uri == null) {
+                    throw new IllegalStateException("no media row");
+                }
+                OutputStream out = getContentResolver().openOutputStream(uri);
+                if (out == null) {
+                    throw new IllegalStateException("no stream");
+                }
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                out.close();
+                Toast.makeText(this, "Saved to Pictures/TapeLens", Toast.LENGTH_LONG).show();
+            } else {
+                // Android 8-9: no MediaStore volume access without a storage permission, so keep
+                // the file in the app's own Pictures folder and say where it is.
+                File dir = new File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "TapeLens");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw new IllegalStateException("no folder");
+                }
+                File file = new File(dir, name);
+                FileOutputStream out = new FileOutputStream(file);
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                out.close();
+                Toast.makeText(this, "Saved to " + file.getAbsolutePath(), Toast.LENGTH_LONG).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Could not save the photo (" + e.getClass().getSimpleName() + ").",
+                    Toast.LENGTH_LONG).show();
+        } finally {
+            bitmap.recycle();
         }
     }
 
@@ -496,6 +804,24 @@ public class MainActivity extends Activity {
         prefs().edit().putString(PREF_HISTORY, builder.toString()).apply();
     }
 
+    private void shareHistory(String[] rows) {
+        StringBuilder text = new StringBuilder("TapeLens measurements\n");
+        for (String row : rows) {
+            String[] parts = row.split("\\|");
+            if (parts.length >= 3) {
+                text.append("\u2022 ").append(parts[0]).append("  ").append(parts[1])
+                        .append("   (").append(parts[2]).append(")\n");
+            } else if (row.length() > 0) {
+                text.append("\u2022 ").append(row).append('\n');
+            }
+        }
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "TapeLens measurements");
+        send.putExtra(Intent.EXTRA_TEXT, text.toString());
+        startActivity(Intent.createChooser(send, "Share measurements"));
+    }
+
     private void showHistory() {
         String existing = prefs().getString(PREF_HISTORY, "");
         if (existing == null || existing.length() == 0) {
@@ -510,9 +836,16 @@ public class MainActivity extends Activity {
                     ? parts[0] + "  \u2248 " + parts[1] + "   (" + parts[2] + ")"
                     : rows[i];
         }
+        final String[] shareRows = rows;
         new AlertDialog.Builder(this)
                 .setTitle("Saved on this phone")
                 .setItems(display, null)
+                .setNeutralButton("Share", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        shareHistory(shareRows);
+                    }
+                })
                 .setNegativeButton("Clear all", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {

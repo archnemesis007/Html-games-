@@ -20,6 +20,8 @@ final class ReticleView extends View {
     private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int state = STATE_OFF;
+    private float offsetX;
+    private float offsetY;
 
     ReticleView(Context context) {
         super(context);
@@ -42,6 +44,23 @@ final class ReticleView extends View {
         return state;
     }
 
+    /** Nudge the ring off-centre so the aim can be fine-tuned without moving the phone. */
+    void setOffset(float dx, float dy) {
+        if (Math.abs(dx - offsetX) > 0.4f || Math.abs(dy - offsetY) > 0.4f) {
+            offsetX = dx;
+            offsetY = dy;
+            invalidate();
+        }
+    }
+
+    float offsetX() {
+        return offsetX;
+    }
+
+    float offsetY() {
+        return offsetY;
+    }
+
     private float dp(float value) {
         return value * getResources().getDisplayMetrics().density;
     }
@@ -49,8 +68,8 @@ final class ReticleView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float cx = getWidth() / 2f;
-        float cy = getHeight() / 2f;
+        float cx = getWidth() / 2f + offsetX;
+        float cy = getHeight() / 2f + offsetY;
         float radius = dp(26f);
 
         int color;

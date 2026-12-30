@@ -29,6 +29,13 @@ public final class MeasureEngine {
     private int mode = HEIGHT;
     private boolean imperial;
 
+    /**
+     * Device calibration: every length is multiplied by this before it is shown. 1.0 is
+     * untouched; measuring 100 cm on a real 101 cm object wants 1.01. Areas scale squared,
+     * angles are left alone.
+     */
+    private float scale = 1f;
+
     /* ---------------------------- state ---------------------------- */
 
     public int mode() {
@@ -54,6 +61,15 @@ public final class MeasureEngine {
 
     public void toggleImperial() {
         imperial = !imperial;
+    }
+
+    public void setScale(float value) {
+        // Anything outside 0.9..1.1 is a typo, not a calibration — refuse it.
+        scale = (value >= 0.9f && value <= 1.1f) ? value : 1f;
+    }
+
+    public float scale() {
+        return scale;
     }
 
     public int count() {
@@ -182,7 +198,14 @@ public final class MeasureEngine {
      * degrees for angle — the same units {@link #format} expects.
      */
     public float value() {
-        return valueOf(mode, points);
+        float raw = valueOf(mode, points);
+        if (mode == AREA) {
+            return raw * scale * scale;
+        }
+        if (mode == ANGLE) {
+            return raw;
+        }
+        return raw * scale;
     }
 
     public static float valueOf(int mode, List<float[]> pts) {
