@@ -110,12 +110,29 @@ jobs:
           if [ $STATUS -ne 0 ]; then
             # Logs are not retrievable from this sandbox, but annotations are — so the
             # compiler errors are echoed as annotations on the run.
-            grep -E -A2 "error:|^e: |Could not (find|resolve)|What went wrong" gradle.log \
-              | head -45 | while IFS= read -r line; do echo "::error title=Compile::${line}"; done
+            grep -E -A3 "error:|Could not (find|resolve)|What went wrong" gradle.log \
+              | head -60 | while IFS= read -r line; do echo "::error title=Compile::${line}"; done
             tail -25 gradle.log | while IFS= read -r line; do echo "::error title=Gradle::${line}"; done
             exit 1
           fi
           ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs::/'
+
+      - name: Diagnose ARCore classpath
+        if: always()
+        working-directory: android
+        run: |
+          AAR=$(find ~/.gradle/caches -name "core-*.aar" 2>/dev/null | head -1)
+          echo "::notice title=AAR file::${AAR:-MISSING}"
+          if [ -n "$AAR" ]; then
+            rm -rf /tmp/a && mkdir -p /tmp/a
+            unzip -o -q "$AAR" classes.jar -d /tmp/a || echo "::error title=AAR::no classes.jar inside"
+            if [ -f /tmp/a/classes.jar ]; then
+              echo "::notice title=ar/core classes::$(unzip -l /tmp/a/classes.jar | grep -c 'com/google/ar/core/.*\.class')"
+              echo "::notice title=sample::$(unzip -l /tmp/a/classes.jar | grep -o 'com/google/ar/core/[A-Za-z]*\.class' | head -14 | tr '\n' ' ')"
+            fi
+          fi
+          ./gradlew -q :app:dependencies --configuration releaseCompileClasspath 2>&1 \
+            | grep -i "google.ar" | head -3 | while IFS= read -r line; do echo "::notice title=resolved::${line}"; done
 
       - name: Verify signature
         run: |
