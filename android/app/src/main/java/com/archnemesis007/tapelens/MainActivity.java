@@ -20,6 +20,7 @@ import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
@@ -97,6 +98,8 @@ public class MainActivity extends Activity {
     private float aimStartY;
     private float aimBaseX;
     private float aimBaseY;
+    private long aimDownTime;
+    private boolean aimDragging;
 
     private final ArRenderer.Listener rendererListener = new ArRenderer.Listener() {
         @Override
@@ -151,7 +154,7 @@ public class MainActivity extends Activity {
         if (!prefs().getBoolean(PREF_TIP, false)) {
             prefs().edit().putBoolean(PREF_TIP, true).apply();
             Toast.makeText(this,
-                    "Drag anywhere to fine-tune the aim \u00B7 tap to re-centre \u00B7 hold \uFF0B to settle",
+                    "Tap the surface to measure there \u00B7 drag to nudge the ring \u00B7 hold \uFF0B to settle",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -322,7 +325,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         root.addView(reticle, reticleParams);
 
-        // Drag anywhere on the empty screen to nudge the aim point; a plain tap re-centres it.
+        // Three gestures on the empty screen:
+        //   tap            -> measure exactly there (tap one spot, tap another)
+        //   drag           -> nudge the ring, for the plus button path
+        //   long press     -> put the ring back in the middle
         reticle.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -332,20 +338,34 @@ public class MainActivity extends Activity {
                         aimStartY = event.getY();
                         aimBaseX = aimOffsetX;
                         aimBaseY = aimOffsetY;
+                        aimDownTime = SystemClock.uptimeMillis();
+                        aimDragging = false;
                         return true;
                     case MotionEvent.ACTION_MOVE: {
-                        float limit = dp(AIM_LIMIT_DP);
-                        float dx = aimBaseX + (event.getX() - aimStartX);
-                        float dy = aimBaseY + (event.getY() - aimStartY);
-                        setAim(Math.max(-limit, Math.min(limit, dx)),
-                                Math.max(-limit, Math.min(limit, dy)));
+                        float travelled = Math.abs(event.getX() - aimStartX)
+                                + Math.abs(event.getY() - aimStartY);
+                        if (!aimDragging && travelled > dp(10f)) {
+                            aimDragging = true;
+                        }
+                        if (aimDragging) {
+                            float limit = dp(AIM_LIMIT_DP);
+                            float dx = aimBaseX + (event.getX() - aimStartX);
+                            float dy = aimBaseY + (event.getY() - aimStartY);
+                            setAim(Math.max(-limit, Math.min(limit, dx)),
+                                    Math.max(-limit, Math.min(limit, dy)));
+                        }
                         return true;
                     }
                     case MotionEvent.ACTION_UP: {
-                        float moved = Math.abs(event.getX() - aimStartX) + Math.abs(event.getY() - aimStartY);
-                        if (moved < dp(6f) && (aimOffsetX != 0f || aimOffsetY != 0f)) {
+                        if (aimDragging) {
+                            return true;
+                        }
+                        long held = SystemClock.uptimeMillis() - aimDownTime;
+                        if (held >= 450L) {
                             setAim(0f, 0f);
                             Toast.makeText(MainActivity.this, "Aim re-centred.", Toast.LENGTH_SHORT).show();
+                        } else {
+                            renderer.requestAddAt(aimStartX, aimStartY);
                         }
                         return true;
                     }

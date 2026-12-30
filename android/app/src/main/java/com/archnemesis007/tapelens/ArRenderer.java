@@ -171,6 +171,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private volatile float pendingScale = Float.NaN;
     private volatile int aimOffsetX;
     private volatile int aimOffsetY;
+    /** A tap on the camera image: place a point at this pixel on the next frame. */
+    private volatile float tapPixelX;
+    private volatile float tapPixelY;
+    private volatile boolean pendingTap;
 
     /** Samples gathered while the plus button is held, for the median position. */
     private final float[] gatherX = new float[64];
@@ -307,6 +311,13 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         aimOffsetY = dy;
     }
 
+    /** Tap-to-measure: put a point where the finger touched the image. */
+    void requestAddAt(float pixelX, float pixelY) {
+        tapPixelX = pixelX;
+        tapPixelY = pixelY;
+        pendingTap = true;
+    }
+
     /* --------------------------- GL lifecycle --------------------------- */
 
     @Override
@@ -388,6 +399,15 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         } else {
             hitValid = false;
             hitState = ReticleView.STATE_OFF;
+        }
+
+        if (pendingTap) {
+            if (trackingNow) {
+                handleTap(frame);
+            } else {
+                pendingTap = false;
+                toast("Hold still until the surface is found, then tap again.");
+            }
         }
 
         drawOverlay();
@@ -473,11 +493,14 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             rotation = gatherR;
         }
 
-        float[] position = {px, py, pz};
-        boolean added = engine.addPoint(px, py, pz, horizontal);
-        if (!added) {
+        placePoint(px, py, pz, horizontal, rotation);
+    }
+
+    /** Adds the point, anchors it in the world, and tells the HUD + haptics. */
+    private void placePoint(float px, float py, float pz, boolean horizontal, float[] rotation) {
+        if (!engine.addPoint(px, py, pz, horizontal)) {
             if (engine.wantsFloorNow()) {
-                toast("That looks like a wall. Point the ring at the floor by their feet.");
+                toast("That looks like a wall \u2014 measure from the floor, not the wall.");
             } else {
                 toast("That is enough points \u2014 tap Save.");
             }
@@ -488,6 +511,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         Session activeSession = session;
         if (activeSession != null) {
             try {
+                float[] position = {px, py, pz};
                 float[] quaternion = {rotation[0], rotation[1], rotation[2], rotation[3]};
                 anchor = activeSession.createAnchor(new Pose(position, quaternion));
             } catch (RuntimeException ignored) {
@@ -540,19 +564,26 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     /* --------------------------- ARCore work --------------------------- */
 
     private void updateHitTest(Frame frame) {
-        boolean wantsFloor = engine.wantsFloorNow();
+        float aimX = clamp(viewportWidth / 2f + aimOffsetX, 1f, viewportWidth - 1f);
+        float aimY = clamp(viewportHeight / 2f + aimOffsetY, 1f, viewportHeight - 1f);
+        if (sampleHit(frame, aimX, aimY, engine.wantsFloorNow())
+                && hitState == ReticleView.STATE_READY) {
+            recordGatherSample();
+        }
+    }
+
+    /**
+     * One hit test at a screen pixel. Fills hitTranslation / hitRotation / hitHorizontal /
+     * hitState, and returns whether anything usable was hit at all.
+     */
+    private boolean sampleHit(Frame frame, float x, float y, boolean wantsFloor) {
         boolean haveBest = false;
         boolean bestHorizontal = false;
-        boolean haveFallback = false;
 
         try {
             // hitTest returns a raw List in 1.41; the element type is HitResult.
-            // The aim point is the centre of the view plus whatever nudge the user dragged.
-            float aimX = clamp(viewportWidth / 2f + aimOffsetX, 1f, viewportWidth - 1f);
-            float aimY = clamp(viewportHeight / 2f + aimOffsetY, 1f, viewportHeight - 1f);
             @SuppressWarnings("unchecked")
-            java.util.List<HitResult> hits =
-                    (java.util.List<HitResult>) frame.hitTest(aimX, aimY);
+            java.util.List<HitResult> hits = (java.util.List<HitResult>) frame.hitTest(x, y);
             for (HitResult hit : hits) {
                 Trackable trackable = hit.getTrackable();
                 if (trackable instanceof Plane) {
@@ -581,11 +612,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                     bestHorizontal = horizontal;
                 }
                 if (wantsFloor && !horizontal) {
-                    if (!haveFallback) {
-                        pose.getTranslation(fallbackT, 0);
-                        System.arraycopy(rotationQuaternion, 0, fallbackR, 0, 4);
-                        haveFallback = true;
-                    }
                     continue;
                 }
                 if (horizontal || !wantsFloor) {
@@ -598,13 +624,13 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         } catch (RuntimeException e) {
             hitValid = false;
             hitState = ReticleView.STATE_OFF;
-            return;
+            return false;
         }
 
         if (!haveBest) {
             hitValid = false;
             hitState = ReticleView.STATE_OFF;
-            return;
+            return false;
         }
 
         // A wall is still a hit, just not a floor — keep it so the user sees why.
@@ -612,36 +638,35 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         System.arraycopy(bestR, 0, hitRotation, 0, 4);
         hitHorizontal = bestHorizontal;
         hitValid = true;
+        hitState = (wantsFloor && !bestHorizontal)
+                ? ReticleView.STATE_WARN
+                : ReticleView.STATE_READY;
+        return true;
+    }
 
-        if (wantsFloor && !bestHorizontal) {
-            hitState = ReticleView.STATE_WARN;
-        } else {
-            hitState = ReticleView.STATE_READY;
-            recordGatherSample();
+    /**
+     * A tap on the image. Unlike the ring it aims with a finger, which is the gesture people
+     * reach for first — two taps and the length is there.
+     */
+    private void handleTap(Frame frame) {
+        pendingTap = false;
+        float x = clamp(tapPixelX, 1f, viewportWidth - 1f);
+        float y = clamp(tapPixelY, 1f, viewportHeight - 1f);
+        boolean wantsFloor = engine.wantsFloorNow();
+
+        if (!sampleHit(frame, x, y, wantsFloor)) {
+            toast("No surface there \u2014 tap on the floor, a table or a wall.");
+            updateHitTest(frame);
+            return;
         }
-    }
-
-    /** Keeps the last second of accepted hits so a held tap can take their median. */
-    private void recordGatherSample() {
-        if (gatherCount < gatherX.length) {
-            gatherX[gatherCount] = hitTranslation[0];
-            gatherY[gatherCount] = hitTranslation[1];
-            gatherZ[gatherCount] = hitTranslation[2];
-            gatherCount++;
+        if (wantsFloor && !hitHorizontal) {
+            toast("That is a wall. Tap the floor by their feet first.");
+            updateHitTest(frame);
+            return;
         }
-        System.arraycopy(hitRotation, 0, gatherR, 0, 4);
-        gatherHorizontal = hitHorizontal;
-    }
 
-    private static float clamp(float value, float low, float high) {
-        return value < low ? low : (value > high ? high : value);
-    }
-
-    private static float median(float[] values, int count) {
-        float[] copy = new float[count];
-        System.arraycopy(values, 0, copy, 0, count);
-        Arrays.sort(copy);
-        return copy[count / 2];
+        placePoint(hitTranslation[0], hitTranslation[1], hitTranslation[2], hitHorizontal, hitRotation);
+        updateHitTest(frame); // give the ring its own feedback back for this frame
     }
 
     private void updateAnchorPositions() {
