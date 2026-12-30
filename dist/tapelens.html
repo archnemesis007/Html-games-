@@ -1078,26 +1078,9 @@ if (globalThis.__TAPELENS_TEST__) {
   };
 }
 
-/* service worker: offline shell */
-if (location.protocol === 'file:') {
-  // A local single-file build is already offline — nothing to cache.
-  el.offlineBadge.textContent = '✓ Local file — always offline';
-  el.offlineBadge.classList.remove('pending');
-} else if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname))) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js')
-      .then(() => navigator.serviceWorker.ready)
-      .then(() => {
-        el.offlineBadge.textContent = '✓ Works offline';
-        el.offlineBadge.classList.remove('pending');
-      })
-      .catch(() => {
-        el.offlineBadge.textContent = 'Offline cache unavailable';
-      });
-  });
-} else {
-  el.offlineBadge.textContent = 'Offline cache needs https';
-}
+
+el.offlineBadge.textContent = '✓ Bundled — always offline';
+el.offlineBadge.classList.remove('pending');
 
 }</script>
 </body>

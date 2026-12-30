@@ -10,7 +10,18 @@ import os
 import struct
 import zlib
 
-OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "measure-camera", "icons")
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT_DIR = os.path.join(HERE, "..", "measure-camera", "icons")
+ANDROID_RES = os.path.join(HERE, "..", "android", "app", "src", "main", "res")
+
+# Android launcher densities -> pixel size
+DENSITIES = {
+    "mdpi": 48,
+    "hdpi": 72,
+    "xhdpi": 96,
+    "xxhdpi": 144,
+    "xxxhdpi": 192,
+}
 
 BG = (11, 18, 32)
 CYAN = (76, 224, 255)
@@ -166,6 +177,12 @@ def main():
     build(512, True, 0.92, os.path.join(OUT_DIR, "icon-512.png"))
     # maskable: full bleed, glyph inside the 80% safe zone
     build(512, False, 0.62, os.path.join(OUT_DIR, "icon-maskable-512.png"))
+
+    # Android launcher icons (legacy mipmaps: no dependency on adaptive-icon XML)
+    for density, size in DENSITIES.items():
+        folder = os.path.join(ANDROID_RES, f"mipmap-{density}")
+        os.makedirs(folder, exist_ok=True)
+        build(size, False, 0.80, os.path.join(folder, "ic_launcher.png"))
 
 
 if __name__ == "__main__":

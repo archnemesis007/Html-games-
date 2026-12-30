@@ -50,6 +50,12 @@ let app = match[1];
 
 app = app.replace(/^import \* as THREE from .*$/m, '/* three.js inlined below */');
 
+// No service worker in a single-file build (nothing to fetch, and sw.js does not exist).
+app = app.replace(/\/\* service worker: offline shell \*\/[\s\S]*$/m, `
+el.offlineBadge.textContent = '\u2713 Bundled \u2014 always offline';
+el.offlineBadge.classList.remove('pending');
+`);
+
 // Drop the external asset links: there are no separate files in a single-file build.
 const head = html
   .slice(0, match.index)
