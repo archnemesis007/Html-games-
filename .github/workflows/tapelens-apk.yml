@@ -122,25 +122,77 @@ jobs:
         working-directory: android
         run: |
           AAR=$(find ~/.gradle/caches -name "core-*.aar" 2>/dev/null | head -1)
-          echo "::notice title=AAR file::${AAR:-MISSING}"
-          if [ -n "$AAR" ]; then
-            rm -rf /tmp/a && mkdir -p /tmp/a
-            unzip -o -q "$AAR" classes.jar -d /tmp/a || echo "::error title=AAR::no classes.jar inside"
-            if [ -f /tmp/a/classes.jar ]; then
-              unzip -l /tmp/a/classes.jar > /tmp/a/list.txt
-              echo "::notice title=total classes::$(grep -c '\.class$' /tmp/a/list.txt)"
-              echo "::notice title=uppercase-named::$(grep -cE 'com/google/ar/core/[A-Z][A-Za-z]+\.class' /tmp/a/list.txt)"
-              echo "::notice title=real names::$(grep -oE 'com/google/ar/core/[A-Z][A-Za-z]+\.class' /tmp/a/list.txt | head -20 | tr '\n' ' ')"
-              for n in Session Frame Anchor Pose Config Camera Plane Trackable DepthPoint ArCoreApk HitTestResult; do
-                if grep -q "com/google/ar/core/$n\.class" /tmp/a/list.txt; then
-                  echo "::notice title=has::$n"
-                else
-                  echo "::error title=MISSING::$n"
-                fi
-              done
-              echo "::notice title=top level dirs::$(unzip -l /tmp/a/classes.jar | awk '{print $4}' | grep -v '^$' | cut -d/ -f1 | sort -u | head -10 | tr '\n' ' ')"
-            fi
-          fi
+          echo "::notice title=AAR::${AAR:-MISSING}"
+          [ -n "$AAR" ] || exit 0
+          rm -rf /tmp/a && mkdir -p /tmp/a
+          unzip -o -q "$AAR" classes.jar -d /tmp/a || exit 0
+          python3 - <<'PYDIAG'
+          import struct, zipfile
+
+          jar = zipfile.ZipFile('/tmp/a/classes.jar')
+          names = jar.namelist()
+
+          def parse(data):
+              off = 8
+              count = struct.unpack('>H', data[off:off + 2])[0]
+              off += 2
+              utf8 = {}
+              i = 1
+              while i < count:
+                  tag = data[off]
+                  off += 1
+                  if tag == 1:
+                      ln = struct.unpack('>H', data[off:off + 2])[0]
+                      utf8[i] = data[off + 2:off + 2 + ln].decode('utf-8', 'replace')
+                      off += 2 + ln
+                  elif tag in (7, 8, 16, 19, 20):
+                      off += 2
+                  elif tag == 15:
+                      off += 3
+                  elif tag in (3, 4, 9, 10, 11, 12, 17, 18):
+                      off += 4
+                  elif tag in (5, 6):
+                      off += 8
+                      i += 1
+                  else:
+                      raise RuntimeError('cp tag %d' % tag)
+                  i += 1
+              off += 6  # access, this, super
+              interfaces = struct.unpack('>H', data[off:off + 2])[0]
+              off += 2 + 2 * interfaces
+
+              def members(off):
+                  total = struct.unpack('>H', data[off:off + 2])[0]
+                  off += 2
+                  found = []
+                  for _ in range(total):
+                      flags, name_i, desc_i, attrs = struct.unpack('>HHHH', data[off:off + 8])
+                      off += 8
+                      found.append((utf8.get(name_i, '?'), utf8.get(desc_i, '?')))
+                      for _ in range(attrs):
+                          ln = struct.unpack('>I', data[off + 2:off + 6])[0]
+                          off += 6 + ln
+                  return off, found
+
+              off, _fields = members(off)
+              off, methods = members(off)
+              return utf8, methods
+
+          print('::notice title=classes with Hit::' + ' '.join(
+              n.split('/')[-1] for n in names if 'Hit' in n.split('/')[-1])[:400])
+
+          for cls, wanted in [
+              ('com/google/ar/core/Session.class', ('update', 'getFrame', 'createAnchor')),
+              ('com/google/ar/core/Frame.class', ('hitTest', 'getCamera', 'transformCoordinates2d')),
+          ]:
+              if cls not in names:
+                  print('::error title=Missing class::' + cls)
+                  continue
+              _utf8, methods = parse(jar.read(cls))
+              for name, desc in methods:
+                  if any(name.startswith(w) for w in wanted):
+                      print('::notice title=%s::%s%s' % (cls.split('/')[-1], name, desc))
+          PYDIAG
 
       - name: Verify signature
         run: |
