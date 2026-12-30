@@ -1,15 +1,34 @@
-# Plan — "MeasureCam": an Open-Camera-style camera app with a height measurer
+# Plan — TapeLens: a native ARCore measuring app
 
-Personal-use, offline, standalone. **No fork of Open Camera** — nothing is copied from it, so there is no
-GPL obligation and no public attention. We build our own camera UI that *feels* like Open Camera and add
-the one thing it can't do: measure real height in metres.
+Personal-use, offline, standalone. **No fork of Open Camera, no AR-ruler clone** — every line is written
+here, so there is no GPL obligation and no public attention.
 
-Status: **built** — see §7. Companion doc: the build guide in `README (1) (1).md` §1–§6 (how measurement
-actually works, accuracy cheat-sheet); project front page in `README.md`.
+Status: **shipped as `tapelens-v2`** — a native APK, no browser involved. See §7.
 
----
+> **The WebXR plan below is history.** It failed for a reason worth writing down: a WebView cannot run
+> `immersive-ar` at all, so the app had to hand the camera to Chrome, and Chrome composites ARCore's feed
+> as an upscaled page texture — which is why the picture looked bad. The fix was to drop the browser
+> entirely and talk to ARCore from Java. Sections 1–2 keep the original reasoning; §0 is what replaced it.
 
-## 1. Decisions locked in
+## 0. What the pivot changed
+
+| Question | WebXR plan (dead) | Native app (shipped) |
+|---|---|---|
+| Camera | Chrome page texture, upscaled | ARCore surface → GL, display resolution, auto-focus, HDR |
+| Entry point | HTTPS host + Chrome | the app icon |
+| Offline | service worker cache | nothing to cache — one APK |
+| Network | needed once to load the page | **no INTERNET permission at all** |
+| Modes | height + distance | height, distance, path, area, angle |
+| Failure mode | "requires Chrome" card | `showArProblem()` names the exact ARCore exception |
+
+Two ARCore API facts cost a day of compile failures; recorded here so they are never guessed again:
+
+- `Session.update()` **returns** the `Frame` — there is no `Session.getFrame()`.
+- hit results are `com.google.ar.core.HitResult` (`getHitPose`, `getTrackable`, `getDistance`) — there is
+  no `HitTestResult` class, and `Frame.hitTest(float, float)` returns a *raw* `List`, so use `HitResult`
+  explicitly rather than `var`.
+
+## 1. Decisions locked in (original, web-era)
 
 | Question | Answer |
 |---|---|
@@ -117,22 +136,18 @@ tools/make-icons.py   regenerates the icons (stdlib only)
 
 | Phase | State |
 |---|---|
-| 0 Device check | **Yours to run** — the one thing I can't verify from here (no camera in this sandbox). |
-| 1 AR viewfinder + HUD | Done — reticle with hit/no-hit/wall feedback, modes, thumb-reach controls, safe-area layout. |
-| 2 Height + distance | Done — anchors per point, floor hit required first, live smoothed readout, undo/clear/new, metric ⇄ imperial, haptics, tracking coach. |
-| 3 Save + history | Done — on-device list (localStorage), per-item delete, clear all, timestamps. |
-| 4 Offline + installable | Done — **signed APK published on the releases page**; manifest + service worker for the hosted variant; vendored three.js (zero third-party requests); icon set at all densities. |
-| 5 Extras | Not started — area/volume, non-AR fallback, pose detection. |
+| 0 Device check | **Passed on the motorola edge 60 fusion** — Play Services for AR installed, WebXR sample ran. |
+| 1 AR viewfinder + HUD | Done, twice — first in web, then natively. Native: GLSurfaceView camera feed + plain-view HUD (units chip, mode chips, history, status pill, result card, ↶／＋／✕). |
+| 2 All the measuring | Done — height, distance, path (≤16 pts), rectangle area, 3-point angle; anchors per point; floor hit required first in Height; undo/clear/new; metric ⇄ imperial; tracking coach. |
+| 3 Save + history | Done — 50 rows in `SharedPreferences` (`tapelens`/`history`, `mode|value|stamp`), per-row delete, clear all. |
+| 4 Offline + installable | Done — signed APK `tapelens-v2` published from CI: 854,510 bytes, 8 native libs, `apksigner` clean, **no INTERNET permission**. |
+| 5 Chrome hand-off | **Removed.** It was the v1 workaround; v2 is native. |
 
-Also built beyond the plan: a **no-camera preview** button on the home screen (shown only when a real AR
-session can't start) so the overlay and readout can be inspected on a desktop browser.
+Also built beyond the plan: the maths lives in `MeasureEngine` / `Projector` with no Android imports, so it
+can be tested on a plain JVM; CI verifies the APK contents (manifest, dex, `resources.arsc`, `lib/**/*.so`
+incl. arm64-v8a, **no `assets/` payload**) before it publishes.
 
-Why the APK wraps Chrome instead of using a WebView: WebView cannot run WebXR at all. The app serves its
-bundled screen on `127.0.0.1` (a secure context) and hands it to Chrome, which is the only Android browser
-that can start an ARCore-backed `immersive-ar` session. Native ARCore (README path C) remains the option if
-the Chrome dependency ever becomes a problem.
-
-Verification done here: `node tools/test-measure.mjs` — 35 headless assertions driving the real app module
-(hit picking, ΔY maths, scene geometry, labels, units, undo, saving, teardown) — plus JS/HTML/JSON syntax,
-vendor import resolution, offline asset list, and zero external URLs in the shell. **Not** verifiable in this
-sandbox: the actual camera/ARCore session — that needs the phone.
+Verification done here: `javalang` parses all 6 sources in CI-equivalent syntax, the APK builds on the
+runner, `apksigner verify` passes, and the ARCore API surface was checked by parsing the AAR's own class
+files rather than from memory. **Not** verifiable in this sandbox: the actual camera/ARCore session and
+the numbers it produces — that needs the phone.

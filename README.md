@@ -1,17 +1,103 @@
-# TapeLens — an AR measuring tool
+# TapeLens — a native ARCore measuring app
 
-An original, offline-capable measuring tool: point the centre ring at the floor, then at the top of
-someone's head, and it shows the height in real centimetres. No fork of anything, no accounts, no uploads —
-every measurement is computed on the phone and saved on the phone.
+A personal measuring tool for Android: point the ring at a surface, tap ＋, and read the
+length. **No browser, no hosting, no account, no internet permission.** Everything —
+camera, ARCore tracking, maths, history — happens inside the app.
 
-**Install it:** an installable APK lives on the [releases page](https://github.com/archnemesis007/Html-games-/releases/tag/tapelens-v1)
-— see _Install the app_ below. It runs on **Chrome on Android** with *Google Play Services for AR* installed;
-that is the only browser that exposes WebXR AR.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v2/app-release.apk>
+(`sha256 de7ee0b9…74f24f02`). Open it on the phone, allow "install unknown apps", install.
+Newer builds install straight over older ones — the CI signs every build with the same key.
 
-| Doc | What it is |
-|---|---|
-| [`PLAN.md`](PLAN.md) | The workflow plan: decisions, phases, risks, build status. |
-| [`measure-camera/NOTES.md`](measure-camera/NOTES.md) | Accuracy log — real measurements vs a tape measure. |
+## Modes
+
+| Mode | What it measures | Points |
+|---|---|---|
+| **Height** | `\|Δy\|` between the floor and the top of a head — or the top of anything | 2 (first must be floor) |
+| **Distance** | straight line between two points, anywhere in 3D | 2 |
+| **Path** | total length of a chain — a route, cable run, skirting board | 2–16 |
+| **Area** | rectangle footprint from two opposite corners on the floor | 2 |
+| **Angle** | angle at the corner between two arms | 3 |
+
+Metric ⇄ imperial from the top-left chip (cm / m / m² / ° or ft·in / ft²).
+
+## Why it is native (and why that fixed the camera)
+
+The first version ran the measuring in Chrome via WebXR. Two problems with that, both real:
+
+- **A WebView cannot run WebXR at all**, so the app had to hand the camera to Chrome.
+- Chrome composites ARCore's camera feed as a *browser page texture*, which is upscaled and
+  re-encoded — that is why the picture looked poor.
+
+Talking to ARCore directly removes both: the camera frame goes straight into an OpenGL
+surface at display resolution, with auto-focus, HDR light estimation, depth, and
+latest-camera-image update mode. The UI is drawn on top of that surface.
+
+## How it measures
+
+ARCore tracks the phone in space and builds a 3D map; the ring is a ray, and where the ray
+hits the map is a real point in metres. Each point gets an `Anchor`, re-read every frame, so
+numbers stay put as the map refines.
+
+```
+height   = |y_head − y_feet|                (ARCore's Y is gravity-aligned, metres)
+distance = √(Δx² + Δy² + Δz²)
+area     = |Δx| × |Δz|                      (footprint on the horizontal plane)
+angle    = angle at the vertex between the two arms
+```
+
+Rules baked in, each one a known 2–3 cm error if skipped: **centre ring + ＋ button** (a finger
+on the glass ruins the hit test), **anchors not raw coordinates**, **floor required first** in
+Height mode (the ring turns amber and refuses a wall), and **≈ plus one decimal** in the readout.
+
+## Repo map
+
+```
+android/                        the app
+├── app/src/main/java/com/archnemesis007/tapelens/
+│   ├── MainActivity.java       permission + ARCore session + HUD, all plain views
+│   ├── ArRenderer.java         camera feed, lines/points/labels, anchors (GL thread)
+│   ├── ReticleView.java        the centre ring (2D, so it can never miss)
+│   ├── GlUtil.java             shader/texture helpers
+│   ├── MeasureEngine.java      all the maths + formatting (no Android imports)
+│   └── Projector.java          4x4 projection maths (no Android imports)
+├── VERSION                     release tag the CI publishes to
+└── app/build.gradle            one dependency: com.google.ar:core
+.github/workflows/tapelens-apk.yml   builds, verifies and publishes the APK
+measure-camera/ + dist/         the earlier web version, kept for reference only
+tools/                          icon generator, web build, headless web tests
+```
+
+`MeasureEngine` and `Projector` have no Android imports on purpose — the maths is the part
+worth testing, and it can be exercised on a plain JVM.
+
+## Building it yourself
+
+The APK is built by CI on every push that touches `android/**`:
+
+```bash
+gh run list --branch arena/98329325-html-games --limit 1
+```
+
+Or locally with an Android SDK: `cd android && ./gradlew :app:assembleRelease`. Bump
+`android/VERSION` to publish a new release tag.
+
+## Limits, honestly
+
+- **ARCore is required** — Play Services for AR plus a supported device. Without it the app
+  says so instead of pretending to measure.
+- ±1–3 cm at 2–3 m; unusable past ~5 m. Hair and shoes cost a centimetre or two on a person.
+- No surfaces in the dark, and none on a blank white wall. That is the sensor, not the code.
+- Area assumes the two corners are axis-aligned on the floor; it is a footprint, not a
+  polygon tool.
+- The camera feed is ARCore's, so it is a tracking camera: good, not photographic.
+
+## Licence
+
+App code: yours. ARCore is Google's SDK, used under its own terms.
+
+---
+
+# Appendix — the earlier web version (not installed on the phone)
 
 ## How it measures (30 seconds)
 
