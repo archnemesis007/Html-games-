@@ -3,14 +3,22 @@ name: tapelens-apk
 # Builds the installable TapeLens APK on a GitHub runner — no local Android SDK needed —
 # and publishes it as a release asset that can be downloaded straight onto the phone.
 #
-#   workflow_dispatch with `tag` empty  → test build, artifact only
-#   workflow_dispatch with `tag=v2`     → publishes app-release.apk on release v2
+# Triggers on push because GitHub only exposes workflow_dispatch for workflows that
+# exist on the default branch, and this app lives on its own feature branch. The
+# release tag comes from android/VERSION; bump that file to publish a new version.
 
 on:
+  push:
+    paths:
+      - 'android/**'
+      - 'dist/**'
+      - 'measure-camera/**'
+      - 'tools/build-single.mjs'
+      - '.github/workflows/tapelens-apk.yml'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. tapelens-v1). Empty = test build, artifact only.'
+        description: 'Override the release tag (empty = use android/VERSION)'
         required: false
         default: ''
 
@@ -66,6 +74,18 @@ jobs:
             echo "KEY_PASSWORD=android"
           } >> "$GITHUB_ENV"
 
+      - name: Resolve version
+        id: version
+        run: |
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG=$(cat android/VERSION | tr -d '[:space:]')
+          fi
+          VNAME=${TAG#tapelens-}
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Version::$TAG (name $VNAME, code ${{ github.run_number }})"
+
       - name: Build the measuring screen
         run: |
           node --version
@@ -76,7 +96,7 @@ jobs:
         working-directory: android
         env:
           APK_VERSION_CODE: ${{ github.run_number }}
-          APK_VERSION_NAME: ${{ inputs.tag != '' && inputs.tag || 'dev' }}
+          APK_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           ./gradlew :app:assembleRelease --no-daemon --stacktrace
           ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs::/'
@@ -113,10 +133,10 @@ jobs:
           PY
 
       - name: Publish GitHub release
-        if: ${{ inputs.tag != '' }}
+        if: ${{ steps.version.outputs.tag != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -124,10 +144,17 @@ jobs:
           else
             gh release create "$TAG" "$APK" --target "$GITHUB_SHA" --title "TapeLens $TAG" --generate-notes
           fi
+          gh release edit "$TAG" --notes "Download app-release.apk on the Android phone, open it, and allow
+          installing from this source when Android asks.
+
+          TapeLens measures height and distance with ARCore: put the ring on the floor between the feet, tap ＋,
+          aim at the top of the head, tap ＋ again. Expect ±1-3 cm at 2-3 m.
+
+          Signed with the same key on every build, so newer versions install straight over older ones." 
           echo "::notice title=Release::$TAG published — signed APK on the Releases page"
 
-      - name: Upload artifact (test builds)
-        if: ${{ inputs.tag == '' }}
+      - name: Upload artifact
+        if: ${{ steps.version.outputs.tag == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: tapelens-apk
