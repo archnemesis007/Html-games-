@@ -142,6 +142,9 @@ tools/make-icons.py   regenerates the icons (stdlib only)
 | 3 Save + history | Done — 50 rows in `SharedPreferences` (`tapelens`/`history`, `mode|value|stamp`), per-row delete, clear all. |
 | 4 Offline + installable | Done — signed APK `tapelens-v2` published from CI: 854,510 bytes, 8 native libs, `apksigner` clean, **no INTERNET permission**. |
 | 5 Chrome hand-off | **Removed.** It was the v1 workaround; v2 is native. |
+| 6 Accuracy & feel (v3) | Done — hold-to-settle median, draggable aim + 3× loupe, haptic tick, device calibration, copy, share, photo capture. |
+| 7 More modes (v4) | Next — polygon perimeter + area, volume, level/slope, diameter. |
+| 8 Camera pack (v5) | Next — torch, camera-config selection, pinch zoom, grid. |
 
 Also built beyond the plan: the maths lives in `MeasureEngine` / `Projector` with no Android imports, so it
 can be tested on a plain JVM; CI verifies the APK contents (manifest, dex, `resources.arsc`, `lib/**/*.so`

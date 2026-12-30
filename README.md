@@ -4,8 +4,8 @@ A personal measuring tool for Android: point the ring at a surface, tap ＋, and
 length. **No browser, no hosting, no account, no internet permission.** Everything —
 camera, ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v2/app-release.apk>
-(`sha256 de7ee0b9…74f24f02`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v3/app-release.apk>
+(`sha256 55a8e3a4…be9c45daa`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — the CI signs every build with the same key.
 
 ## Modes
@@ -31,6 +31,18 @@ The first version ran the measuring in Chrome via WebXR. Two problems with that,
 Talking to ARCore directly removes both: the camera frame goes straight into an OpenGL
 surface at display resolution, with auto-focus, HDR light estimation, depth, and
 latest-camera-image update mode. The UI is drawn on top of that surface.
+
+## Accuracy features
+
+Three separate things add up to "±1–3 cm" being honest rather than lucky:
+
+1. **Aim without a finger on the glass** — the ring is fixed in 2D and the ＋ button sits under
+   your thumb, so the hit test is never judging a touch point.
+2. **Median of a held tap** — `＋` samples the hit test every frame while held and places the
+   point at the per-axis median, so a single bad frame cannot move the measurement.
+3. **Per-device calibration** — ARCore has a small systematic scale error per device. Measure
+   a known length once, enter both numbers, and every reading afterwards is multiplied by that
+   ratio (clamped to ±10% so a typo cannot pass silently).
 
 ## How it measures
 
@@ -98,6 +110,18 @@ App code: yours. ARCore is Google's SDK, used under its own terms.
 ---
 
 # Appendix — the earlier web version (not installed on the phone)
+
+## Accuracy features
+
+Three separate things add up to "±1–3 cm" being honest rather than lucky:
+
+1. **Aim without a finger on the glass** — the ring is fixed in 2D and the ＋ button sits under
+   your thumb, so the hit test is never judging a touch point.
+2. **Median of a held tap** — `＋` samples the hit test every frame while held and places the
+   point at the per-axis median, so a single bad frame cannot move the measurement.
+3. **Per-device calibration** — ARCore has a small systematic scale error per device. Measure
+   a known length once, enter both numbers, and every reading afterwards is multiplied by that
+   ratio (clamped to ±10% so a typo cannot pass silently).
 
 ## How it measures (30 seconds)
 
