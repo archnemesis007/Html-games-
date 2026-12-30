@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.archnemesis007.tapelens'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.archnemesis007.tapelens'
+        minSdk 26
+        targetSdk 34
+        versionCode = (System.getenv('APK_VERSION_CODE') ?: '1').toInteger()
+        versionName = System.getenv('APK_VERSION_NAME') ?: '1.0'
+    }
+
+    signingConfigs {
+        release {
+            storeType = 'PKCS12'
+            def ksFile = System.getenv('KEYSTORE_FILE')
+            storeFile = ksFile ? file(ksFile) : null
+            storePassword = System.getenv('KEYSTORE_PASSWORD')
+            keyAlias = System.getenv('KEY_ALIAS')
+            keyPassword = System.getenv('KEY_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Release keystore when secrets are configured, else the cached CI key
+            // (same key every run, so new versions install over the old one).
+            signingConfig = System.getenv('KEYSTORE_FILE') ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['META-INF/*.kotlin_module']
+        }
+    }
+}
+
+// The measuring screen is a generated single-file build: dist/tapelens.html.
+// Bundling it here means the APK carries the whole app; no network at runtime.
+tasks.register('bundleScreen', Copy) {
+    from(rootDir.parentFile) {
+        include 'dist/tapelens.html'
+    }
+    into layout.projectDirectory.dir('src/main/assets')
+    rename { 'index.html' }
+    doFirst {
+        def src = new File(rootDir.parentFile, 'dist/tapelens.html')
+        if (!src.exists()) {
+            throw new GradleException(
+                'dist/tapelens.html is missing — run: node tools/build-single.mjs')
+        }
+    }
+}
+
+preBuild.dependsOn('bundleScreen')
+
+// No third-party dependencies: a launcher screen plus a loopback file server.
+dependencies {
+}

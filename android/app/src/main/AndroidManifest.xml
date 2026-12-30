@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Loopback sockets only: nothing is ever sent off the phone. -->
+    <!--
+      INTERNET is only used to open a socket on 127.0.0.1, so Chrome can load the
+      bundled measuring screen from a secure context. Nothing is sent off the phone.
+    -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
@@ -9,8 +12,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="TapeLens"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity
             android:name=".MainActivity"

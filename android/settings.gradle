@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TapeLens"
-include(":app")
+rootProject.name = 'TapeLens'
+include ':app'
