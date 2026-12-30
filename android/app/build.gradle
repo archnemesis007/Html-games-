@@ -46,25 +46,8 @@ android {
     }
 }
 
-// The measuring screen is a generated single-file build: dist/tapelens.html.
-// Bundling it here means the APK carries the whole app; no network at runtime.
-tasks.register('bundleScreen', Copy) {
-    def distDir = new File(rootDir.parentFile, 'dist')
-    from(distDir) {
-        include 'tapelens.html'
-    }
-    into layout.projectDirectory.dir('src/main/assets')
-    rename { 'index.html' }
-    doFirst {
-        if (!new File(distDir, 'tapelens.html').exists()) {
-            throw new GradleException(
-                'dist/tapelens.html is missing — run: node tools/build-single.mjs')
-        }
-    }
-}
-
-preBuild.dependsOn('bundleScreen')
-
-// No third-party dependencies: a launcher screen plus a loopback file server.
 dependencies {
+    // The only dependency: ARCore. Camera, motion tracking, hit-testing and depth
+    // all come from here — the measuring itself is native, no browser involved.
+    implementation 'com.google.ar:core:1.41.0'
 }

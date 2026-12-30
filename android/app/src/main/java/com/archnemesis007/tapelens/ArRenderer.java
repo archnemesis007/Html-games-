@@ -1,0 +1,799 @@
+package com.archnemesis007.tapelens;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import android.opengl.GLSurfaceView;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.google.ar.core.Anchor;
+import com.google.ar.core.Camera;
+import com.google.ar.core.Coordinates2d;
+import com.google.ar.core.DepthPoint;
+import com.google.ar.core.Frame;
+import com.google.ar.core.HitTestResult;
+import com.google.ar.core.Plane;
+import com.google.ar.core.Point;
+import com.google.ar.core.Pose;
+import com.google.ar.core.Session;
+import com.google.ar.core.Trackable;
+import com.google.ar.core.TrackingState;
+
+import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.List;
+
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/**
+ * Draws ARCore's camera feed plus the measuring overlay, and owns the point state.
+ *
+ * All ARCore access happens on the GL thread. The UI thread only sends commands
+ * (volatile flags) and receives {@link HudState} snapshots, so no list is touched
+ * from two threads.
+ */
+final class ArRenderer implements GLSurfaceView.Renderer {
+
+    interface Listener {
+        void onHud(HudState state);
+
+        void onToast(String message);
+
+        void onSaved(String modeName, String valueText, long timestamp);
+    }
+
+    static final class HudState {
+        String modeName = "";
+        String value = "";
+        String subtitle = "";
+        String hint = "";
+        boolean complete;
+        boolean imperial;
+        boolean tracking;
+        int hitState = ReticleView.STATE_OFF;
+        int pointCount;
+        int modeIndex;
+    }
+
+    private static final String VERTEX_BACKGROUND =
+            "attribute vec2 a_Position;\n"
+                    + "attribute vec2 a_TexCoord;\n"
+                    + "varying vec2 v_TexCoord;\n"
+                    + "void main() {\n"
+                    + "  gl_Position = vec4(a_Position, 0.0, 1.0);\n"
+                    + "  v_TexCoord = a_TexCoord;\n"
+                    + "}\n";
+
+    private static final String FRAGMENT_BACKGROUND =
+            "#extension GL_OES_EGL_image_external : require\n"
+                    + "precision mediump float;\n"
+                    + "uniform samplerExternalOES u_Texture;\n"
+                    + "varying vec2 v_TexCoord;\n"
+                    + "void main() {\n"
+                    + "  gl_FragColor = texture2D(u_Texture, v_TexCoord);\n"
+                    + "}\n";
+
+    private static final String VERTEX_SOLID =
+            "attribute vec3 a_Position;\n"
+                    + "attribute vec4 a_Color;\n"
+                    + "varying vec4 v_Color;\n"
+                    + "void main() {\n"
+                    + "  v_Color = a_Color;\n"
+                    + "  gl_Position = vec4(a_Position, 1.0);\n"
+                    + "}\n";
+
+    private static final String FRAGMENT_SOLID =
+            "precision mediump float;\n"
+                    + "varying vec4 v_Color;\n"
+                    + "void main() {\n"
+                    + "  gl_FragColor = v_Color;\n"
+                    + "}\n";
+
+    private static final String VERTEX_LABEL =
+            "attribute vec3 a_Position;\n"
+                    + "attribute vec2 a_TexCoord;\n"
+                    + "varying vec2 v_TexCoord;\n"
+                    + "void main() {\n"
+                    + "  v_TexCoord = a_TexCoord;\n"
+                    + "  gl_Position = vec4(a_Position, 1.0);\n"
+                    + "}\n";
+
+    private static final String FRAGMENT_LABEL =
+            "precision mediump float;\n"
+                    + "uniform sampler2D u_Texture;\n"
+                    + "varying vec2 v_TexCoord;\n"
+                    + "void main() {\n"
+                    + "  gl_FragColor = texture2D(u_Texture, v_TexCoord);\n"
+                    + "}\n";
+
+    private static final int SOLID_FLOATS_PER_VERTEX = 7; // xyz + rgba
+    private static final int LABEL_FLOATS_PER_VERTEX = 5; // xyz + uv
+    private static final int MAX_SOLID_VERTICES = 2048;
+
+    private final Listener listener;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final MeasureEngine engine = new MeasureEngine();
+    private final List<Anchor> anchors = new ArrayList<Anchor>();
+
+    private volatile Session session;
+    private volatile int displayRotation;
+    private volatile boolean displayGeometryDirty = true;
+    private int viewportWidth;
+    private int viewportHeight;
+    private boolean trackingNow;
+
+    private volatile boolean pendingAdd;
+    private volatile boolean pendingUndo;
+    private volatile boolean pendingClear;
+    private volatile boolean pendingSave;
+    private volatile boolean pendingUnits;
+    private volatile int pendingMode = -1;
+
+    private volatile HitTestResult lastHit;
+    private volatile int hitState = ReticleView.STATE_OFF;
+
+    private int backgroundProgram;
+    private int backgroundTextureId;
+    private int bgPositionHandle;
+    private int bgTexCoordHandle;
+    private int bgTextureHandle;
+
+    private int solidProgram;
+    private int solidPositionHandle;
+    private int solidColorHandle;
+
+    private int labelProgram;
+    private int labelPositionHandle;
+    private int labelTexCoordHandle;
+    private int labelTextureHandle;
+    private int labelTextureId;
+
+    private final FloatBuffer quadCoords =
+            GlUtil.floatBuffer(new float[]{-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f});
+    private final FloatBuffer quadTexCoords = GlUtil.emptyFloatBuffer(8);
+    private final FloatBuffer solidVertices =
+            GlUtil.emptyFloatBuffer(MAX_SOLID_VERTICES * SOLID_FLOATS_PER_VERTEX);
+    private final FloatBuffer labelVertices = GlUtil.emptyFloatBuffer(6 * LABEL_FLOATS_PER_VERTEX);
+
+    private final float[] viewMatrix = new float[16];
+    private final float[] projectionMatrix = new float[16];
+    private final float[] modelViewProjection = new float[16];
+    private final float[] translation = new float[3];
+    private final float[] rotationQuaternion = new float[4];
+    private final float[] ndcZ = new float[1];
+    private final float[] screenTop = new float[2];
+    private final float[] screenBottom = new float[2];
+
+    private String labelText = "";
+    private long lastLabelUpdate;
+    private String lastHudKey = "";
+
+    ArRenderer(Listener listener) {
+        this.listener = listener;
+    }
+
+    /* --------------------------- commands (UI thread) --------------------------- */
+
+    void setSession(Session newSession, int rotation) {
+        this.session = newSession;
+        this.displayRotation = rotation;
+        this.displayGeometryDirty = true;
+        this.lastHit = null;
+        this.hitState = ReticleView.STATE_OFF;
+    }
+
+    void requestAdd() {
+        pendingAdd = true;
+    }
+
+    void requestUndo() {
+        pendingUndo = true;
+    }
+
+    void requestClear() {
+        pendingClear = true;
+    }
+
+    void requestSave() {
+        pendingSave = true;
+    }
+
+    void requestToggleUnits() {
+        pendingUnits = true;
+    }
+
+    void requestMode(int mode) {
+        pendingMode = mode;
+    }
+
+    /* --------------------------- GL lifecycle --------------------------- */
+
+    @Override
+    public void onSurfaceCreated(GL10 gl, EGLConfig config) {
+        GLES20.glClearColor(0f, 0f, 0f, 1f);
+
+        backgroundProgram = GlUtil.createProgram(VERTEX_BACKGROUND, FRAGMENT_BACKGROUND);
+        bgPositionHandle = GLES20.glGetAttribLocation(backgroundProgram, "a_Position");
+        bgTexCoordHandle = GLES20.glGetAttribLocation(backgroundProgram, "a_TexCoord");
+        bgTextureHandle = GLES20.glGetUniformLocation(backgroundProgram, "u_Texture");
+        backgroundTextureId = GlUtil.createExternalTexture();
+
+        solidProgram = GlUtil.createProgram(VERTEX_SOLID, FRAGMENT_SOLID);
+        solidPositionHandle = GLES20.glGetAttribLocation(solidProgram, "a_Position");
+        solidColorHandle = GLES20.glGetAttribLocation(solidProgram, "a_Color");
+
+        labelProgram = GlUtil.createProgram(VERTEX_LABEL, FRAGMENT_LABEL);
+        labelPositionHandle = GLES20.glGetAttribLocation(labelProgram, "a_Position");
+        labelTexCoordHandle = GLES20.glGetAttribLocation(labelProgram, "a_TexCoord");
+        labelTextureHandle = GLES20.glGetUniformLocation(labelProgram, "u_Texture");
+        labelTextureId = GlUtil.createImageTexture();
+        labelText = "";
+    }
+
+    @Override
+    public void onSurfaceChanged(GL10 gl, int width, int height) {
+        viewportWidth = width;
+        viewportHeight = height;
+        GLES20.glViewport(0, 0, width, height);
+        displayGeometryDirty = true;
+    }
+
+    @Override
+    public void onDrawFrame(GL10 gl) {
+        applyPendingCommands();
+
+        Session activeSession = session;
+        if (activeSession == null || viewportWidth == 0 || viewportHeight == 0) {
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+            return;
+        }
+        if (displayGeometryDirty) {
+            activeSession.setDisplayGeometry(displayRotation, viewportWidth, viewportHeight);
+            displayGeometryDirty = false;
+        }
+
+        activeSession.setCameraTextureName(backgroundTextureId);
+        activeSession.update();
+
+        Frame frame = activeSession.getFrame();
+        if (frame == null) {
+            return;
+        }
+        Camera camera = frame.getCamera();
+
+        GLES20.glViewport(0, 0, viewportWidth, viewportHeight);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+        drawBackground(frame);
+
+        camera.getProjectionMatrix(projectionMatrix, 0, 0.1f, 100f);
+        camera.getViewMatrix(viewMatrix, 0);
+        Projector.multiply(modelViewProjection, projectionMatrix, viewMatrix);
+
+        trackingNow = camera.getTrackingState() == TrackingState.TRACKING;
+        if (trackingNow) {
+            updateHitTest(frame);
+            updateAnchorPositions();
+        } else {
+            lastHit = null;
+            hitState = ReticleView.STATE_OFF;
+        }
+
+        drawOverlay();
+        publishHud(false);
+    }
+
+    /* --------------------------- command handling (GL thread) --------------------------- */
+
+    private void applyPendingCommands() {
+        int mode = pendingMode;
+        if (mode >= 0) {
+            pendingMode = -1;
+            engine.setMode(mode);
+            detachAnchors();
+            publishHud(true);
+        }
+        if (pendingUnits) {
+            pendingUnits = false;
+            engine.toggleImperial();
+            publishHud(true);
+        }
+        if (pendingAdd) {
+            pendingAdd = false;
+            handleAdd();
+        }
+        if (pendingUndo) {
+            pendingUndo = false;
+            engine.undo();
+            if (!anchors.isEmpty()) {
+                Anchor anchor = anchors.remove(anchors.size() - 1);
+                if (anchor != null) {
+                    anchor.detach();
+                }
+            }
+            publishHud(true);
+        }
+        if (pendingClear) {
+            pendingClear = false;
+            engine.clear();
+            detachAnchors();
+            publishHud(true);
+        }
+        if (pendingSave) {
+            pendingSave = false;
+            handleSave();
+        }
+    }
+
+    private void handleAdd() {
+        HitTestResult hit = lastHit;
+        if (hit == null) {
+            toast("No surface under the ring — move a little and aim again.");
+            return;
+        }
+        Pose pose = hit.getHitPose();
+        pose.getTranslation(translation, 0);
+        pose.getRotationQuaternion(rotationQuaternion, 0);
+        boolean horizontal = Math.abs(Projector.upAxisY(
+                rotationQuaternion[0], rotationQuaternion[1],
+                rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
+
+        boolean added = engine.addPoint(translation[0], translation[1], translation[2], horizontal);
+        if (!added) {
+            if (engine.wantsFloorNow()) {
+                toast("That looks like a wall. Point the ring at the floor by their feet.");
+            } else {
+                toast("That is enough points — tap Save.");
+            }
+            return;
+        }
+
+        Anchor anchor = null;
+        try {
+            anchor = hit.createAnchor();
+        } catch (RuntimeException ignored) {
+            // The point still stands even if the anchor could not be created.
+        }
+        anchors.add(anchor);
+        publishHud(true);
+    }
+
+    private void handleSave() {
+        if (!engine.complete()) {
+            toast("Not enough points yet.");
+            return;
+        }
+        listener.onSaved(engine.modeName(), engine.formatted(), System.currentTimeMillis());
+        engine.clear();
+        detachAnchors();
+        publishHud(true);
+    }
+
+    private void detachAnchors() {
+        for (Anchor anchor : anchors) {
+            if (anchor != null) {
+                anchor.detach();
+            }
+        }
+        anchors.clear();
+    }
+
+    private void toast(final String message) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onToast(message);
+            }
+        });
+    }
+
+    /* --------------------------- ARCore work --------------------------- */
+
+    private void updateHitTest(Frame frame) {
+        List<HitTestResult> hits;
+        try {
+            hits = frame.hitTest(viewportWidth / 2f, viewportHeight / 2f);
+        } catch (RuntimeException e) {
+            lastHit = null;
+            hitState = ReticleView.STATE_OFF;
+            return;
+        }
+
+        boolean wantsFloor = engine.wantsFloorNow();
+        HitTestResult fallback = null;
+        HitTestResult chosen = null;
+        boolean chosenHorizontal = false;
+
+        for (HitTestResult hit : hits) {
+            Trackable trackable = hit.getTrackable();
+            if (trackable instanceof Plane) {
+                if (!((Plane) trackable).isPoseInPolygon(hit.getHitPose())) {
+                    continue;
+                }
+            } else if (trackable instanceof Point) {
+                if (((Point) trackable).getOrientationMode()
+                        != Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) {
+                    continue;
+                }
+            } else if (!(trackable instanceof DepthPoint)) {
+                continue;
+            }
+
+            hit.getHitPose().getRotationQuaternion(rotationQuaternion, 0);
+            boolean horizontal = Math.abs(Projector.upAxisY(
+                    rotationQuaternion[0], rotationQuaternion[1],
+                    rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
+
+            if (wantsFloor && !horizontal) {
+                if (fallback == null) {
+                    fallback = hit;
+                }
+                continue;
+            }
+            chosen = hit;
+            chosenHorizontal = horizontal;
+            break;
+        }
+
+        if (chosen == null && fallback != null) {
+            chosen = fallback;
+            chosenHorizontal = false;
+        }
+
+        lastHit = chosen;
+        if (chosen == null) {
+            hitState = ReticleView.STATE_OFF;
+        } else if (wantsFloor && !chosenHorizontal) {
+            hitState = ReticleView.STATE_WARN;
+        } else {
+            hitState = ReticleView.STATE_READY;
+        }
+    }
+
+    private void updateAnchorPositions() {
+        int count = Math.min(anchors.size(), engine.count());
+        for (int i = 0; i < count; i++) {
+            Anchor anchor = anchors.get(i);
+            if (anchor == null || anchor.getTrackingState() != TrackingState.TRACKING) {
+                continue;
+            }
+            anchor.getPose().getTranslation(translation, 0);
+            engine.applyAnchorPosition(i, translation[0], translation[1], translation[2]);
+        }
+    }
+
+    /* --------------------------- drawing --------------------------- */
+
+    private void drawBackground(Frame frame) {
+        try {
+            frame.transformCoordinates2d(
+                    Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES,
+                    quadCoords,
+                    Coordinates2d.TEXTURE_NORMALIZED,
+                    quadTexCoords);
+        } catch (RuntimeException e) {
+            return;
+        }
+
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthMask(false);
+        GLES20.glUseProgram(backgroundProgram);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, backgroundTextureId);
+        GLES20.glUniform1i(bgTextureHandle, 0);
+
+        quadCoords.position(0);
+        GLES20.glVertexAttribPointer(bgPositionHandle, 2, GLES20.GL_FLOAT, false, 0, quadCoords);
+        GLES20.glEnableVertexAttribArray(bgPositionHandle);
+        quadTexCoords.position(0);
+        GLES20.glVertexAttribPointer(bgTexCoordHandle, 2, GLES20.GL_FLOAT, false, 0, quadTexCoords);
+        GLES20.glEnableVertexAttribArray(bgTexCoordHandle);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+
+        GLES20.glDisableVertexAttribArray(bgPositionHandle);
+        GLES20.glDisableVertexAttribArray(bgTexCoordHandle);
+        GLES20.glDepthMask(true);
+    }
+
+    private void drawOverlay() {
+        int count = engine.count();
+        if (count == 0) {
+            return;
+        }
+
+        float width = viewportWidth;
+        float height = viewportHeight;
+        float[][] screen = new float[count][2];
+        float[] depth = new float[count];
+        boolean[] visible = new boolean[count];
+
+        for (int i = 0; i < count; i++) {
+            float[] p = engine.point(i);
+            visible[i] = Projector.project(modelViewProjection, p[0], p[1], p[2],
+                    viewportWidth, viewportHeight, screen[i], ndcZ);
+            depth[i] = ndcZ[0];
+        }
+
+        solidVertices.clear();
+
+        for (int i = 0; i < count; i++) {
+            if (visible[i]) {
+                addMarker(screen[i][0], screen[i][1], depth[i], width, height, i == 0);
+            }
+        }
+
+        int labelFrom = -1;
+        int labelTo = -1;
+        int mode = engine.mode();
+
+        if (count >= 2) {
+            if (mode == MeasureEngine.PATH) {
+                for (int i = 1; i < count; i++) {
+                    if (visible[i - 1] && visible[i]) {
+                        addLine(screen[i - 1], depth[i - 1], screen[i], depth[i],
+                                width, height, 5f, 0.30f, 0.88f, 1f, 1f);
+                    }
+                }
+                labelFrom = count - 2;
+                labelTo = count - 1;
+            } else if (mode == MeasureEngine.ANGLE && count >= 3) {
+                if (visible[0] && visible[1]) {
+                    addLine(screen[0], depth[0], screen[1], depth[1],
+                            width, height, 5f, 0.30f, 0.88f, 1f, 1f);
+                }
+                if (visible[1] && visible[2]) {
+                    addLine(screen[1], depth[1], screen[2], depth[2],
+                            width, height, 5f, 0.30f, 0.88f, 1f, 0.55f);
+                }
+                labelFrom = 1;
+                labelTo = 2;
+            } else if (mode == MeasureEngine.HEIGHT) {
+                if (visible[0] && visible[1]) {
+                    // faint line between the taps, then the vertical line that *is* the height
+                    addLine(screen[0], depth[0], screen[1], depth[1],
+                            width, height, 3f, 1f, 1f, 1f, 0.32f);
+                    addHeightGuideline();
+                }
+                labelFrom = 0;
+                labelTo = 1;
+            } else if (visible[0] && visible[1]) {
+                addLine(screen[0], depth[0], screen[1], depth[1],
+                        width, height, 5f, 0.30f, 0.88f, 1f, 1f);
+                labelFrom = 0;
+                labelTo = 1;
+            }
+        }
+
+        drawSolidVertices();
+
+        if (engine.complete() && labelFrom >= 0 && labelTo >= 0
+                && visible[labelFrom] && visible[labelTo]) {
+            float labelX = (screen[labelFrom][0] + screen[labelTo][0]) / 2f;
+            float labelY = (screen[labelFrom][1] + screen[labelTo][1]) / 2f - 64f;
+            float labelZ = (depth[labelFrom] + depth[labelTo]) / 2f;
+            drawLabel(labelX, labelY, labelZ, "\u2248 " + engine.formatted());
+        }
+    }
+
+    private void addHeightGuideline() {
+        float[] a = engine.point(0);
+        float[] b = engine.point(1);
+        float baseY = Math.min(a[1], b[1]);
+        float topY = Math.max(a[1], b[1]);
+        float midX = (a[0] + b[0]) / 2f;
+        float midZ = (a[2] + b[2]) / 2f;
+
+        if (!Projector.project(modelViewProjection, midX, baseY, midZ,
+                viewportWidth, viewportHeight, screenBottom, ndcZ)) {
+            return;
+        }
+        float bottomZ = ndcZ[0];
+        if (!Projector.project(modelViewProjection, midX, topY, midZ,
+                viewportWidth, viewportHeight, screenTop, ndcZ)) {
+            return;
+        }
+        addLine(screenBottom, bottomZ, screenTop, ndcZ[0],
+                viewportWidth, viewportHeight, 6f, 0.30f, 0.88f, 1f, 1f);
+    }
+
+    private void addMarker(float x, float y, float z, float width, float height, boolean first) {
+        float size = 7f;
+        float red = first ? 0.30f : 1f;
+        float green = first ? 0.88f : 1f;
+        float blue = first ? 1f : 1f;
+
+        addQuad(x - size - 2f, y - size - 2f, z, x + size + 2f, y - size - 2f, z,
+                x + size + 2f, y + size + 2f, z, x - size - 2f, y + size + 2f, z,
+                width, height, 0f, 0f, 0f, 0.55f);
+        addQuad(x - size, y - size, z, x + size, y - size, z,
+                x + size, y + size, z, x - size, y + size, z,
+                width, height, red, green, blue, 1f);
+    }
+
+    private void addLine(float[] a, float aZ, float[] b, float bZ, float width, float height,
+                         float thickness, float r, float g, float blue, float alpha) {
+        float dx = b[0] - a[0];
+        float dy = b[1] - a[1];
+        float length = (float) Math.sqrt(dx * dx + dy * dy);
+        if (length < 0.001f) {
+            return;
+        }
+        float nx = -dy / length * (thickness / 2f);
+        float ny = dx / length * (thickness / 2f);
+
+        addQuad(a[0] + nx, a[1] + ny, aZ, b[0] + nx, b[1] + ny, bZ,
+                b[0] - nx, b[1] - ny, bZ, a[0] - nx, a[1] - ny, aZ,
+                width, height, 0f, 0f, 0f, 0.40f);
+        addQuad(a[0] + nx, a[1] + ny, aZ, b[0] + nx, b[1] + ny, bZ,
+                b[0] - nx, b[1] - ny, bZ, a[0] - nx, a[1] - ny, aZ,
+                width, height, r, g, blue, alpha);
+    }
+
+    private void addQuad(float x0, float y0, float z0, float x1, float y1, float z1,
+                         float x2, float y2, float z2, float x3, float y3, float z3,
+                         float width, float height, float r, float g, float b, float a) {
+        putSolid(x0, y0, z0, width, height, r, g, b, a);
+        putSolid(x1, y1, z1, width, height, r, g, b, a);
+        putSolid(x2, y2, z2, width, height, r, g, b, a);
+        putSolid(x0, y0, z0, width, height, r, g, b, a);
+        putSolid(x2, y2, z2, width, height, r, g, b, a);
+        putSolid(x3, y3, z3, width, height, r, g, b, a);
+    }
+
+    private void putSolid(float x, float y, float z, float width, float height,
+                          float r, float g, float b, float a) {
+        if (solidVertices.position() + SOLID_FLOATS_PER_VERTEX > MAX_SOLID_VERTICES * SOLID_FLOATS_PER_VERTEX) {
+            return;
+        }
+        solidVertices.put(2f * x / width - 1f);
+        solidVertices.put(1f - 2f * y / height);
+        solidVertices.put(z);
+        solidVertices.put(r);
+        solidVertices.put(g);
+        solidVertices.put(b);
+        solidVertices.put(a);
+    }
+
+    private void drawSolidVertices() {
+        int vertices = solidVertices.position() / SOLID_FLOATS_PER_VERTEX;
+        if (vertices == 0) {
+            return;
+        }
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL);
+        GLES20.glUseProgram(solidProgram);
+
+        solidVertices.position(0);
+        GLES20.glVertexAttribPointer(solidPositionHandle, 3, GLES20.GL_FLOAT, false,
+                SOLID_FLOATS_PER_VERTEX * 4, solidVertices);
+        GLES20.glEnableVertexAttribArray(solidPositionHandle);
+        solidVertices.position(3);
+        GLES20.glVertexAttribPointer(solidColorHandle, 4, GLES20.GL_FLOAT, false,
+                SOLID_FLOATS_PER_VERTEX * 4, solidVertices);
+        GLES20.glEnableVertexAttribArray(solidColorHandle);
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertices);
+
+        GLES20.glDisableVertexAttribArray(solidPositionHandle);
+        GLES20.glDisableVertexAttribArray(solidColorHandle);
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+    }
+
+    private void drawLabel(float centerX, float centerY, float z, String text) {
+        long now = System.currentTimeMillis();
+        boolean refresh = !text.equals(labelText) && (now - lastLabelUpdate) > 90;
+        if (refresh) {
+            labelText = text;
+            lastLabelUpdate = now;
+            Bitmap bitmap = makeLabelBitmap(text);
+            GlUtil.uploadBitmap(labelTextureId, bitmap);
+            bitmap.recycle();
+        }
+
+        float width = Math.min(viewportWidth * 0.62f, 420f);
+        float height = width / 4f;
+        float left = centerX - width / 2f;
+        float right = centerX + width / 2f;
+        float top = centerY - height / 2f;
+        float bottom = centerY + height / 2f;
+
+        labelVertices.clear();
+        putLabel(left, top, z, 0f, 0f);
+        putLabel(right, top, z, 1f, 0f);
+        putLabel(right, bottom, z, 1f, 1f);
+        putLabel(left, top, z, 0f, 0f);
+        putLabel(right, bottom, z, 1f, 1f);
+        putLabel(left, bottom, z, 0f, 1f);
+
+        GLES20.glUseProgram(labelProgram);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, labelTextureId);
+        GLES20.glUniform1i(labelTextureHandle, 0);
+
+        labelVertices.position(0);
+        GLES20.glVertexAttribPointer(labelPositionHandle, 3, GLES20.GL_FLOAT, false,
+                LABEL_FLOATS_PER_VERTEX * 4, labelVertices);
+        GLES20.glEnableVertexAttribArray(labelPositionHandle);
+        labelVertices.position(3);
+        GLES20.glVertexAttribPointer(labelTexCoordHandle, 2, GLES20.GL_FLOAT, false,
+                LABEL_FLOATS_PER_VERTEX * 4, labelVertices);
+        GLES20.glEnableVertexAttribArray(labelTexCoordHandle);
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6);
+
+        GLES20.glDisableVertexAttribArray(labelPositionHandle);
+        GLES20.glDisableVertexAttribArray(labelTexCoordHandle);
+    }
+
+    private void putLabel(float x, float y, float z, float u, float v) {
+        labelVertices.put(2f * x / viewportWidth - 1f);
+        labelVertices.put(1f - 2f * y / viewportHeight);
+        labelVertices.put(z);
+        labelVertices.put(u);
+        labelVertices.put(v);
+    }
+
+    private Bitmap makeLabelBitmap(String text) {
+        int width = 512;
+        int height = 128;
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        RectF box = new RectF(6f, 22f, width - 6f, height - 22f);
+        paint.setColor(Color.argb(222, 6, 12, 19));
+        canvas.drawRoundRect(box, 42f, 42f, paint);
+
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(4f);
+        paint.setColor(Color.argb(170, 76, 224, 255));
+        canvas.drawRoundRect(box, 42f, 42f, paint);
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Color.rgb(234, 246, 255));
+        paint.setTextSize(60f);
+        paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        paint.setTextAlign(Paint.Align.CENTER);
+        Paint.FontMetrics metrics = paint.getFontMetrics();
+        float baseline = height / 2f - (metrics.ascent + metrics.descent) / 2f;
+        canvas.drawText(text, width / 2f, baseline, paint);
+        return bitmap;
+    }
+
+    /* --------------------------- HUD publishing --------------------------- */
+
+    private void publishHud(boolean force) {
+        String value = engine.complete() ? engine.formatted() : "";
+        String key = engine.mode() + "|" + value + "|" + engine.count() + "|"
+                + engine.complete() + "|" + hitState + "|" + engine.imperial() + "|" + trackingNow;
+        if (!force && key.equals(lastHudKey)) {
+            return;
+        }
+        lastHudKey = key;
+
+        final HudState state = new HudState();
+        state.modeName = engine.modeName();
+        state.value = value;
+        state.subtitle = engine.subtitle();
+        state.hint = engine.hint();
+        state.complete = engine.complete();
+        state.imperial = engine.imperial();
+        state.tracking = trackingNow;
+        state.hitState = hitState;
+        state.pointCount = engine.count();
+        state.modeIndex = engine.mode();
+
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onHud(state);
+            }
+        });
+    }
+}

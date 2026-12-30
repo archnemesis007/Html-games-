@@ -4,6 +4,3 @@ build/
 local.properties
 *.iml
 .idea/
-
-# The bundled screen is generated from dist/tapelens.html at build time
-app/src/main/assets/index.html

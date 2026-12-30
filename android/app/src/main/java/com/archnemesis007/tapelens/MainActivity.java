@@ -1,193 +1,526 @@
 package com.archnemesis007.tapelens;
 
+import android.Manifest;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.net.Uri;
+import android.graphics.drawable.GradientDrawable;
+import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.google.ar.core.ArCoreApk;
+import com.google.ar.core.Config;
+import com.google.ar.core.Session;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
 /**
- * TapeLens — launcher for a personal AR measuring tool.
- *
- * The measuring itself is a WebXR page bundled in assets/index.html (built by
- * tools/build-single.mjs). This activity serves it on loopback and opens it in Chrome,
- * because Chrome is the only Android browser that can start a WebXR AR session.
+ * The measuring screen: an ARCore session rendered by {@link ArRenderer}, with the
+ * controls in a plain-view HUD on top. Everything happens inside the app — no browser.
  */
 public class MainActivity extends Activity {
 
+    private static final int CAMERA_PERMISSION_REQUEST = 1001;
+    private static final String PREFS = "tapelens";
+    private static final String PREF_HISTORY = "history";
+
     private static final String BG = "#070b12";
     private static final String INK = "#eaf6ff";
-    private static final String ACCENT = "#4ce0ff";
-    private static final String MINT = "#7cffb2";
-    private static final String BODY = "#cfe0ee";
     private static final String DIM = "#93a8bd";
+    private static final String ACCENT = "#4ce0ff";
 
-    private LocalServer server;
-    private TextView status;
+    private GLSurfaceView surfaceView;
+    private ArRenderer renderer;
+    private Session session;
+    private boolean installRequested;
+    private boolean arMessageShown;
+
+    private ReticleView reticle;
+    private TextView statusView;
+    private TextView unitsChip;
+    private TextView valueView;
+    private TextView subtitleView;
+    private LinearLayout resultCard;
+    private Button addButton;
+    private Button saveButton;
+    private final List<TextView> modeChips = new ArrayList<TextView>();
+
+    private final ArRenderer.Listener rendererListener = new ArRenderer.Listener() {
+        @Override
+        public void onHud(ArRenderer.HudState state) {
+            applyHud(state);
+        }
+
+        @Override
+        public void onToast(String message) {
+            Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+        }
+
+        @Override
+        public void onSaved(String modeName, String valueText, long timestamp) {
+            appendHistory(modeName, valueText, timestamp);
+            Toast.makeText(MainActivity.this,
+                    "Saved \u2014 " + modeName + " " + valueText, Toast.LENGTH_SHORT).show();
+        }
+    };
+
+    /* ------------------------------ lifecycle ------------------------------ */
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        renderer = new ArRenderer(rendererListener);
+        surfaceView = new GLSurfaceView(this);
+        surfaceView.setEGLContextClientVersion(2);
+        surfaceView.setEGLConfigChooser(8, 8, 8, 8, 16, 0);
+        surfaceView.setPreserveEGLContextOnPause(true);
+        surfaceView.setRenderer(renderer);
+        surfaceView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+
         setContentView(buildUi());
-        startServer();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        if (server == null || !server.isRunning()) {
-            startServer();
-        } else {
-            refreshStatus();
+        if (!hasCameraPermission()) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA_PERMISSION_REQUEST);
+            return;
+        }
+        if (!ensureSession()) {
+            return;
+        }
+        try {
+            session.resume();
+        } catch (Exception e) {
+            showArProblem(e);
+            return;
+        }
+        surfaceView.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        surfaceView.onPause();
+        if (session != null) {
+            session.pause();
         }
     }
 
     @Override
     protected void onDestroy() {
-        if (server != null) {
-            server.stop();
+        if (session != null) {
+            session.close();
+            session = null;
         }
         super.onDestroy();
     }
 
-    private void startServer() {
-        LocalServer local = new LocalServer(this);
-        if (!local.start()) {
-            status.setText("Could not open a local port.");
-            toast("No free local port — close other apps and reopen TapeLens.");
-            return;
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == CAMERA_PERMISSION_REQUEST && !hasCameraPermission()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Camera permission is needed")
+                    .setMessage("Measuring uses the camera to see the room. Nothing is recorded or uploaded.")
+                    .setPositiveButton("OK", null)
+                    .show();
         }
-        server = local;
-        refreshStatus();
     }
 
-    private void refreshStatus() {
-        boolean running = server != null && server.isRunning();
-        status.setText(running
-                ? "Ready · serving privately on this phone"
-                : "Server not running");
+    private boolean hasCameraPermission() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void openMeasuringScreen() {
-        if (server == null || !server.isRunning()) {
-            toast("Server not running — reopen TapeLens.");
-            return;
+    /** Creates and configures the ARCore session. Returns false if it could not be set up. */
+    private boolean ensureSession() {
+        if (session != null) {
+            return true;
         }
-        Uri uri = Uri.parse(server.url());
-
-        // Prefer Chrome: the only Android browser that can start a WebXR AR session.
         try {
-            Intent chrome = new Intent(Intent.ACTION_VIEW, uri);
-            chrome.setPackage("com.android.chrome");
-            startActivity(chrome);
+            ArCoreApk.InstallStatus status = ArCoreApk.getInstance().requestInstall(this, !installRequested);
+            if (status == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+                installRequested = true;
+                return false;
+            }
+
+            session = new Session(this);
+            Config config = new Config(session);
+            config.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL);
+            config.setDepthMode(Config.DepthMode.AUTOMATIC);
+            config.setLightEstimationMode(Config.LightEstimationMode.ENVIRONMENTAL_HDR);
+            config.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+            // Auto focus keeps the feed sharp; the readout is smoothed so hunting is not visible.
+            config.setFocusMode(Config.FocusMode.AUTO);
+            session.configure(config);
+
+            int rotation = getDisplayRotation();
+            renderer.setSession(session, rotation);
+            return true;
+        } catch (Exception e) {
+            showArProblem(e);
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getDisplayRotation() {
+        if (getWindowManager().getDefaultDisplay() != null) {
+            return getWindowManager().getDefaultDisplay().getRotation();
+        }
+        return 0;
+    }
+
+    private void showArProblem(Exception error) {
+        if (isFinishing() || arMessageShown) {
             return;
-        } catch (ActivityNotFoundException | SecurityException ignored) {
-            // fall through to any browser
         }
-
-        try {
-            startActivity(Intent.createChooser(
-                    new Intent(Intent.ACTION_VIEW, uri), "Open measuring screen"));
-        } catch (ActivityNotFoundException e) {
-            toast("No browser found — install Chrome to measure.");
+        arMessageShown = true;
+        String detail = error.getClass().getSimpleName();
+        if (error.getMessage() != null) {
+            detail = detail + ": " + error.getMessage();
         }
+        new AlertDialog.Builder(this)
+                .setTitle("AR did not start")
+                .setMessage("ARCore could not open the camera.\n\n" + detail
+                        + "\n\n\u2022 Install or update \u201CGoogle Play Services for AR\u201D from the Play Store.\n"
+                        + "\u2022 Make sure no other app is using the camera.\n"
+                        + "\u2022 Reopen TapeLens and try again.")
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        arMessageShown = false;
+                    }
+                })
+                .show();
     }
 
-    private void toast(String message) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
-    }
+    /* -------------------------------- HUD -------------------------------- */
 
-    private int dp(int value) {
+    private int dp(float value) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics());
     }
 
-    private TextView text(String label, float size, String color, boolean bold) {
-        TextView view = new TextView(this);
-        view.setText(label);
-        view.setTextSize(size);
-        view.setTextColor(Color.parseColor(color));
-        if (bold) {
-            view.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+    private GradientDrawable pill(int fillColor, int strokeColor, float radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setColor(fillColor);
+        drawable.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) {
+            drawable.setStroke(dp(1f), strokeColor);
         }
-        view.setLineSpacing(dp(3), 1f);
+        return drawable;
+    }
+
+    private GradientDrawable circle(int fillColor) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.OVAL);
+        drawable.setColor(fillColor);
+        return drawable;
+    }
+
+    private TextView chip(String text, boolean selected) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(13f);
+        view.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(dp(14), dp(8), dp(14), dp(8));
+        view.setTextColor(Color.parseColor(selected ? "#04121a" : "#a9bed2"));
+        view.setBackground(selected
+                ? pill(Color.parseColor("#4ce0ff"), 0, 20f)
+                : pill(Color.parseColor("#123248"), Color.parseColor("#2a5b74"), 20f));
         return view;
     }
 
     private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor(BG));
-        root.setPadding(dp(26), dp(56), dp(26), dp(40));
+        root.addView(surfaceView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        root.addView(text("TapeLens", 32f, INK, true));
+        reticle = new ReticleView(this);
+        FrameLayout.LayoutParams reticleParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        root.addView(reticle, reticleParams);
 
-        TextView eyebrow = text("HEIGHT & DISTANCE", 12f, ACCENT, true);
-        eyebrow.setPadding(0, dp(8), 0, dp(22));
-        root.addView(eyebrow);
+        // ---- top bar: units + mode chips
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(12), dp(12), dp(12), dp(12));
 
-        root.addView(text(
-                "Point the ring at the floor, then at the top of the head. That is the height, "
-                        + "in centimetres, measured by ARCore on this phone.",
-                15f, BODY, false));
-
-        Button start = new Button(this);
-        start.setText("Start measuring");
-        start.setTextSize(17f);
-        LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(60));
-        startParams.topMargin = dp(26);
-        start.setLayoutParams(startParams);
-        start.setOnClickListener(new View.OnClickListener() {
+        unitsChip = chip("cm", false);
+        unitsChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                openMeasuringScreen();
+                renderer.requestToggleUnits();
             }
         });
-        root.addView(start);
+        topBar.addView(unitsChip);
 
-        status = text("Starting…", 12f, MINT, false);
-        status.setPadding(0, dp(16), 0, 0);
-        root.addView(status);
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < MeasureEngine.MODE_NAMES.length; i++) {
+            final int index = i;
+            TextView view = chip(MeasureEngine.MODE_NAMES[i], i == MeasureEngine.HEIGHT);
+            view.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    renderer.requestMode(index);
+                    syncModeChips(index);
+                }
+            });
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = dp(6);
+            modeRow.addView(view, params);
+            modeChips.add(view);
+        }
+        scroller.addView(modeRow);
+        LinearLayout.LayoutParams scrollerParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        scrollerParams.leftMargin = dp(8);
+        topBar.addView(scroller, scrollerParams);
 
-        TextView steps = text(
-                "HOW TO MEASURE\n\n"
-                        + "1. Stand 2–3 m back with the whole person in frame and sweep the phone "
-                        + "slowly for a second so the floor gets found.\n"
-                        + "2. Put the ring on the floor between their feet and tap ＋.\n"
-                        + "3. Aim at the top of the head and tap ＋ again.\n\n"
-                        + "The ring turns green on a real surface and amber if you are aimed at a "
-                        + "wall. Expect ±1–3 cm; hair and shoes cost a centimetre or two. An A4 "
-                        + "sheet is 21.0 × 29.7 cm if you ever want to check it.",
-                13.5f, DIM, false);
-        steps.setPadding(0, dp(30), 0, 0);
-        root.addView(steps);
+        TextView historyChip = chip("\u2261", false);
+        historyChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHistory();
+            }
+        });
+        LinearLayout.LayoutParams historyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        historyParams.leftMargin = dp(6);
+        topBar.addView(historyChip, historyParams);
 
-        TextView footer = text(
-                "Measuring runs in Chrome because it is the only Android browser that can start "
-                        + "an AR session. The measuring screen is bundled inside the app and served "
-                        + "on this phone only — no internet, no account, nothing uploaded. If Chrome "
-                        + "says AR is unavailable, install or update \"Google Play Services for AR\".",
-                12.5f, "#6f8499", false);
-        footer.setPadding(0, dp(28), 0, 0);
-        root.addView(footer);
+        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topParams.gravity = Gravity.TOP;
+        root.addView(topBar, topParams);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.parseColor(BG));
-        scroll.setFillViewport(true);
-        scroll.addView(root, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return scroll;
+        // ---- status pill
+        statusView = new TextView(this);
+        statusView.setTextSize(13f);
+        statusView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        statusView.setTextColor(Color.parseColor("#d6e7f4"));
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setPadding(dp(16), dp(10), dp(16), dp(10));
+        statusView.setBackground(pill(Color.argb(200, 8, 14, 22), Color.argb(90, 120, 170, 210), 24f));
+        statusView.setText("Starting camera\u2026");
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        statusParams.topMargin = dp(68);
+        root.addView(statusView, statusParams);
+
+        // ---- bottom stack: result card + buttons
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setGravity(Gravity.CENTER_HORIZONTAL);
+        bottom.setPadding(dp(16), 0, dp(16), dp(28));
+
+        resultCard = new LinearLayout(this);
+        resultCard.setOrientation(LinearLayout.VERTICAL);
+        resultCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        resultCard.setPadding(dp(20), dp(14), dp(20), dp(14));
+        resultCard.setBackground(pill(Color.argb(215, 8, 14, 22), Color.argb(150, 76, 224, 255), 22f));
+        resultCard.setVisibility(View.GONE);
+
+        valueView = new TextView(this);
+        valueView.setTextSize(34f);
+        valueView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        valueView.setTextColor(Color.parseColor(INK));
+        valueView.setGravity(Gravity.CENTER);
+        resultCard.addView(valueView);
+
+        subtitleView = new TextView(this);
+        subtitleView.setTextSize(12f);
+        subtitleView.setTextColor(Color.parseColor(DIM));
+        subtitleView.setGravity(Gravity.CENTER);
+        resultCard.addView(subtitleView);
+
+        saveButton = new Button(this);
+        saveButton.setText("Save");
+        saveButton.setTextSize(14f);
+        saveButton.setAllCaps(false);
+        saveButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderer.requestSave();
+            }
+        });
+        LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        saveParams.topMargin = dp(8);
+        resultCard.addView(saveButton, saveParams);
+
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.bottomMargin = dp(18);
+        bottom.addView(resultCard, cardParams);
+
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        buttonRow.setGravity(Gravity.CENTER_VERTICAL);
+        buttonRow.setPadding(0, 0, 0, 0);
+
+        Button undoButton = roundButton("\u21B6", Color.parseColor("#0a121b"));
+        undoButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderer.requestUndo();
+            }
+        });
+        buttonRow.addView(undoButton, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+        addButton = new Button(this);
+        addButton.setText("\uFF0B");
+        addButton.setTextSize(30f);
+        addButton.setTextColor(Color.parseColor("#04121a"));
+        addButton.setBackground(circle(Color.parseColor("#4ce0ff")));
+        addButton.setPadding(0, 0, 0, dp(4));
+        addButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderer.requestAdd();
+            }
+        });
+        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(84), dp(84));
+        addParams.leftMargin = dp(24);
+        addParams.rightMargin = dp(24);
+        buttonRow.addView(addButton, addParams);
+
+        Button clearButton = roundButton("\u2715", Color.parseColor("#0a121b"));
+        clearButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderer.requestClear();
+            }
+        });
+        buttonRow.addView(clearButton, new LinearLayout.LayoutParams(dp(58), dp(58)));
+
+        bottom.addView(buttonRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bottomParams.gravity = Gravity.BOTTOM;
+        root.addView(bottom, bottomParams);
+
+        return root;
+    }
+
+    private Button roundButton(String label, int color) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextSize(20f);
+        button.setTextColor(Color.parseColor("#cfe3f2"));
+        button.setBackground(circle(color));
+        button.setPadding(0, 0, 0, 0);
+        return button;
+    }
+
+    private void syncModeChips(int selected) {
+        for (int i = 0; i < modeChips.size(); i++) {
+            TextView view = modeChips.get(i);
+            boolean isSelected = i == selected;
+            view.setTextColor(Color.parseColor(isSelected ? "#04121a" : "#a9bed2"));
+            view.setBackground(isSelected
+                    ? pill(Color.parseColor("#4ce0ff"), 0, 20f)
+                    : pill(Color.parseColor("#123248"), Color.parseColor("#2a5b74"), 20f));
+        }
+    }
+
+    private void applyHud(ArRenderer.HudState state) {
+        if (state.tracking) {
+            statusView.setText(state.hint);
+        } else {
+            statusView.setText("Move the phone slowly to find the floor");
+        }
+        reticle.setState(state.hitState);
+        unitsChip.setText(state.imperial ? "ft/in" : "cm");
+
+        if (state.complete && state.value.length() > 0) {
+            valueView.setText("\u2248 " + state.value);
+            subtitleView.setText(state.subtitle);
+            resultCard.setVisibility(View.VISIBLE);
+        } else {
+            resultCard.setVisibility(View.GONE);
+        }
+    }
+
+    /* ------------------------------ history ------------------------------ */
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private void appendHistory(String modeName, String valueText, long timestamp) {
+        String stamp = new SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(new Date(timestamp));
+        String line = modeName + "|" + valueText + "|" + stamp;
+        String existing = prefs().getString(PREF_HISTORY, "");
+        StringBuilder builder = new StringBuilder(line);
+        if (existing != null && existing.length() > 0) {
+            String[] rows = existing.split("\n");
+            for (int i = 0; i < rows.length && i < 49; i++) {
+                builder.append('\n').append(rows[i]);
+            }
+        }
+        prefs().edit().putString(PREF_HISTORY, builder.toString()).apply();
+    }
+
+    private void showHistory() {
+        String existing = prefs().getString(PREF_HISTORY, "");
+        if (existing == null || existing.length() == 0) {
+            Toast.makeText(this, "Nothing saved yet.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] rows = existing.split("\n");
+        String[] display = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            String[] parts = rows[i].split("\\|");
+            display[i] = parts.length >= 3
+                    ? parts[0] + "  \u2248 " + parts[1] + "   (" + parts[2] + ")"
+                    : rows[i];
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Saved on this phone")
+                .setItems(display, null)
+                .setNegativeButton("Clear all", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        prefs().edit().remove(PREF_HISTORY).apply();
+                        Toast.makeText(MainActivity.this, "History cleared.", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setPositiveButton("Close", null)
+                .show();
     }
 }

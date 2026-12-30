@@ -86,19 +86,23 @@ jobs:
           echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
           echo "::notice title=Version::$TAG (name $VNAME, code ${{ github.run_number }})"
 
-      - name: Build the measuring screen
-        run: |
-          node --version
-          node tools/build-single.mjs
-          ls -la dist/tapelens.html
-
       - name: Assemble release APK
         working-directory: android
         env:
           APK_VERSION_CODE: ${{ github.run_number }}
           APK_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          set +e
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace > gradle.log 2>&1
+          STATUS=$?
+          if [ $STATUS -ne 0 ]; then
+            # Logs are not retrievable from this sandbox, but annotations are — so the
+            # compiler errors are echoed as annotations on the run.
+            grep -E "error:|^e: |Could not (find|resolve)|FAILURE:|What went wrong|> Task .* FAILED" gradle.log \
+              | head -30 | while IFS= read -r line; do echo "::error title=Compile::${line}"; done
+            tail -25 gradle.log | while IFS= read -r line; do echo "::error title=Gradle::${line}"; done
+            exit 1
+          fi
           ls -la app/build/outputs/apk/release/ | sed 's/^/::notice title=outputs::/'
 
       - name: Verify signature
@@ -124,33 +128,33 @@ jobs:
           def fail(message, extra=''):
               print(f"::error title=APK check::{message}")
               if extra:
-                  print(f"::notice title=APK entries::{extra[:1500]}")
+                  print(f"::notice title=APK entries::{extra[:1200]}")
               sys.exit(1)
 
-          for needed in ['assets/index.html', 'AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
+          for needed in ['AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
               if needed not in names:
                   fail(f'missing {needed}', ', '.join(names))
 
-          html = z.read('assets/index.html').decode('utf-8')
-          if 'TapeLens' not in html:
-              fail('bundled screen is not TapeLens')
-          if 'immersive-ar' not in html:
-              fail('bundled screen never requests an immersive-ar session')
-          if 'hit-test' not in html:
-              fail('bundled screen has no AR hit-testing')
-          if 'vendor/three.module.min.js' in html:
-              fail('the build still imports three.js as a separate file')
-          if 'serviceWorker' in html:
-              fail('the build still registers a service worker')
+          # ARCore ships native libraries; without them nothing can start a session.
+          native = [n for n in names if n.startswith('lib/') and n.endswith('.so')]
+          if not native:
+              fail('no native libraries packaged (ARCore missing)', ', '.join(names))
+          if not any('arm64-v8a' in n for n in native):
+              fail('no arm64-v8a native libs', ', '.join(native))
 
-          # Release builds shorten resource paths (res/mipmap-*/ic_launcher.png becomes
-          # res/Ab.png), so count packaged images rather than trusting the names.
-          icons = [n for n in names if n.startswith('res/') and n.endswith('.png')]
-          if len(icons) < 3:
-              fail(f'no launcher icons packaged ({len(icons)} png in res/)', ', '.join(names))
+          # It must be a native app now: no bundled browser screen.
+          if any(n.startswith('assets/') for n in names):
+              fail('the APK still ships a web screen', ', '.join(
+                  n for n in names if n.startswith('assets/')))
 
-          print(f"::notice title=APK verified::{len(html)//1024} KB screen, "
-                f"{len(names)} entries, {len(icons)} images, {os.path.getsize(path)} bytes")
+          with z.open('AndroidManifest.xml') as f:
+              manifest = f.read()
+          # Binary XML is UTF-16-ish; string pool entries are readable as UTF-8/16 fragments.
+          if b'com.google.ar.core' not in manifest and 'com.google.ar.core'.encode('utf-16-le') not in manifest:
+              fail('manifest does not declare com.google.ar.core')
+
+          print(f"::notice title=APK verified::{len(names)} entries, {len(native)} native libs, "
+                f"{os.path.getsize(path)} bytes")
           PY
 
       - name: Checksum
