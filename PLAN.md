@@ -14,7 +14,7 @@ actually works, accuracy cheat-sheet); project front page in `README.md`.
 | Question | Answer |
 |---|---|
 | Base | Original single-file web app. **No Open Camera code, no AR-ruler repo clones.** |
-| Delivery | Standalone **PWA**: add to home screen → own icon → full screen → works with no network. |
+| Delivery | **Installable APK** (own launcher icon, own app id, works with no network). The same screen also ships as a single file and as a PWA, but the APK is the product. |
 | Offline | Zero CDN dependencies. All JS/CSS inlined. Service worker caches the shell. |
 | Measurement | ARCore via **WebXR `immersive-ar`** — ray-cast into a tracked 3D world, Y = metres, gravity-aligned. |
 | Scope now | **Measuring tool only** — no photo capture, no gallery, no ISO/shutter controls. Height + distance readout. Area, pose-detection and native APK are deferred. |
@@ -121,11 +121,16 @@ tools/make-icons.py   regenerates the icons (stdlib only)
 | 1 AR viewfinder + HUD | Done — reticle with hit/no-hit/wall feedback, modes, thumb-reach controls, safe-area layout. |
 | 2 Height + distance | Done — anchors per point, floor hit required first, live smoothed readout, undo/clear/new, metric ⇄ imperial, haptics, tracking coach. |
 | 3 Save + history | Done — on-device list (localStorage), per-item delete, clear all, timestamps. |
-| 4 Offline + installable | Done — manifest, service worker, vendored three.js (zero third-party requests), icon set. |
+| 4 Offline + installable | Done — **signed APK published on the releases page**; manifest + service worker for the hosted variant; vendored three.js (zero third-party requests); icon set at all densities. |
 | 5 Extras | Not started — area/volume, non-AR fallback, pose detection. |
 
 Also built beyond the plan: a **no-camera preview** button on the home screen (shown only when a real AR
 session can't start) so the overlay and readout can be inspected on a desktop browser.
+
+Why the APK wraps Chrome instead of using a WebView: WebView cannot run WebXR at all. The app serves its
+bundled screen on `127.0.0.1` (a secure context) and hands it to Chrome, which is the only Android browser
+that can start an ARCore-backed `immersive-ar` session. Native ARCore (README path C) remains the option if
+the Chrome dependency ever becomes a problem.
 
 Verification done here: `node tools/test-measure.mjs` — 35 headless assertions driving the real app module
 (hit picking, ΔY maths, scene geometry, labels, units, undo, saving, teardown) — plus JS/HTML/JSON syntax,

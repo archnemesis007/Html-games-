@@ -4,8 +4,9 @@ An original, offline-capable measuring tool: point the centre ring at the floor,
 someone's head, and it shows the height in real centimetres. No fork of anything, no accounts, no uploads —
 every measurement is computed on the phone and saved on the phone.
 
-**Run it:** `measure-camera/index.html` (see _Running it_ below). Built for **Chrome on Android** with
-*Google Play Services for AR* installed; that is the only browser that exposes WebXR AR.
+**Install it:** an installable APK lives on the [releases page](https://github.com/archnemesis007/Html-games-/releases/tag/tapelens-v1)
+— see _Install the app_ below. It runs on **Chrome on Android** with *Google Play Services for AR* installed;
+that is the only browser that exposes WebXR AR.
 
 | Doc | What it is |
 |---|---|
@@ -48,7 +49,32 @@ tools/build-single.mjs       builds dist/tapelens.html (single self-contained fi
 dist/tapelens.html           the phone-ready build — copy this one to the phone
 ```
 
-## Getting it onto the phone (no hosting needed)
+## Install the app (APK)
+
+**Download:** <https://github.com/archnemesis007/Html-games-/releases/tag/tapelens-v1> → `app-release.apk`
+
+On the phone: open that link, download, tap the file, allow "install unknown apps" for the browser/Files app,
+then install. It appears in the launcher as **TapeLens** with its own icon.
+
+`sha256` of the current build: `6f99d60391640354e43f1bf4344fb3f36a7937dcd463964179b1c4cd4d3dbebb`
+
+What the APK is: the whole measuring screen is bundled inside it (711 KB of the 195 KB APK is compressed
+HTML). On launch it binds a server on **127.0.0.1** and opens that page in Chrome — loopback counts as a
+secure context, which is what WebXR requires, so measuring works with no internet, no hosting and no account.
+All five launcher icon densities are packaged; the screen is served from memory.
+
+**How updates work:** bump `android/VERSION`, push, and CI rebuilds and replaces the APK on the same release.
+Every build is signed with the same cached key, so a newer APK installs straight over the old one — no
+uninstall, no "App not installed".
+
+| Piece | What it does |
+|---|---|
+| `android/app/.../MainActivity.java` | Launcher screen: title, how-to, "Start measuring" (Chrome first, any browser as fallback) |
+| `android/app/.../LocalServer.java` | 127.0.0.1-only HTTP server, ports 8731–8791, one cached read of `assets/index.html` |
+| `android/app/build.gradle` | `bundleScreen` copies `dist/tapelens.html` → `assets/index.html`; fails the build if it's missing |
+| `.github/workflows/tapelens-apk.yml` | Builds on a GitHub runner, verifies the signature, asserts the APK really carries the WebXR screen, publishes the release |
+
+## Getting it onto the phone without an APK (no hosting needed)
 
 ```bash
 node tools/build-single.mjs      # → dist/tapelens.html  (one file, 712 KB, zero external requests)
