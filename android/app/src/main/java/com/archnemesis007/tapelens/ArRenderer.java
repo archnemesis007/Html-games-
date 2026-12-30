@@ -669,6 +669,30 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         updateHitTest(frame); // give the ring its own feedback back for this frame
     }
 
+    /** Keeps the last second of accepted hits so a held tap can take their median. */
+    private void recordGatherSample() {
+        if (gatherCount < gatherX.length) {
+            gatherX[gatherCount] = hitTranslation[0];
+            gatherY[gatherCount] = hitTranslation[1];
+            gatherZ[gatherCount] = hitTranslation[2];
+            gatherCount++;
+        }
+        System.arraycopy(hitRotation, 0, gatherR, 0, 4);
+        gatherHorizontal = hitHorizontal;
+    }
+
+    private static float clamp(float value, float low, float high) {
+        return value < low ? low : (value > high ? high : value);
+    }
+
+    /** Per-axis median: the point a held tap settles on. */
+    private static float median(float[] values, int count) {
+        float[] copy = new float[count];
+        System.arraycopy(values, 0, copy, 0, count);
+        Arrays.sort(copy);
+        return copy[count / 2];
+    }
+
     private void updateAnchorPositions() {
         int count = Math.min(anchors.size(), engine.count());
         for (int i = 0; i < count; i++) {
