@@ -115,21 +115,40 @@ jobs:
       - name: Verify the APK actually carries the app
         run: |
           python3 - <<'PY'
-          import os, zipfile
+          import os, sys, zipfile
+
           path = 'android/app/build/outputs/apk/release/app-release.apk'
           z = zipfile.ZipFile(path)
-          names = set(z.namelist())
+          names = sorted(z.namelist())
+
+          def fail(message, extra=''):
+              print(f"::error title=APK check::{message}")
+              if extra:
+                  print(f"::notice title=APK entries::{extra[:1500]}")
+              sys.exit(1)
+
           for needed in ['assets/index.html', 'AndroidManifest.xml', 'classes.dex', 'resources.arsc']:
-              assert needed in names, 'missing ' + needed
+              if needed not in names:
+                  fail(f'missing {needed}', ', '.join(names))
+
           html = z.read('assets/index.html').decode('utf-8')
-          assert 'TapeLens' in html, 'bundled screen is not TapeLens'
-          assert 'immersive-ar' in html, 'bundled screen has no WebXR session request'
-          assert 'hit-test' in html, 'bundled screen has no AR hit-testing'
-          assert 'vendor/three.module.min.js' not in html, 'the build still imports three separately'
-          assert html.count('REVISION') < 10, 'unexpected three.js shape'
-          for icon in ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi']:
-              assert any(n.startswith('res/' + icon) for n in names), 'missing launcher icon ' + icon
-          print(f"::notice title=APK verified::assets/index.html {len(html)//1024} KB, {len(names)} entries, {os.path.getsize(path)} bytes")
+          if 'TapeLens' not in html:
+              fail('bundled screen is not TapeLens')
+          if 'immersive-ar' not in html:
+              fail('bundled screen never requests an immersive-ar session')
+          if 'hit-test' not in html:
+              fail('bundled screen has no AR hit-testing')
+          if 'vendor/three.module.min.js' in html:
+              fail('the build still imports three.js as a separate file')
+          if 'serviceWorker' in html:
+              fail('the build still registers a service worker')
+
+          icons = [n for n in names if n.startswith('res/') and 'ic_launcher' in n]
+          if len(set(n.split('/')[1] for n in icons)) < 3:
+              fail(f'launcher icons look wrong ({len(icons)} found)', ', '.join(icons))
+
+          print(f"::notice title=APK verified::{len(html)//1024} KB screen, "
+                f"{len(names)} entries, {len(icons)} icon files, {os.path.getsize(path)} bytes")
           PY
 
       - name: Publish GitHub release

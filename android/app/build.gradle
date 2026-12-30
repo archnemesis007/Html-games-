@@ -49,14 +49,14 @@ android {
 // The measuring screen is a generated single-file build: dist/tapelens.html.
 // Bundling it here means the APK carries the whole app; no network at runtime.
 tasks.register('bundleScreen', Copy) {
-    from(rootDir.parentFile) {
-        include 'dist/tapelens.html'
+    def distDir = new File(rootDir.parentFile, 'dist')
+    from(distDir) {
+        include 'tapelens.html'
     }
     into layout.projectDirectory.dir('src/main/assets')
     rename { 'index.html' }
     doFirst {
-        def src = new File(rootDir.parentFile, 'dist/tapelens.html')
-        if (!src.exists()) {
+        if (!new File(distDir, 'tapelens.html').exists()) {
             throw new GradleException(
                 'dist/tapelens.html is missing — run: node tools/build-single.mjs')
         }
