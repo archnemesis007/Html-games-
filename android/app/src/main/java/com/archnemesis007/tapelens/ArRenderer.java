@@ -57,6 +57,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         /** A point really landed — the cue for a haptic tick. */
         void onPointAdded();
 
+        /** A point was refused — the cue for a different, "no" buzz. */
+        void onPointRejected();
+
         /** A camera frame was read back for the photo button. */
         void onCaptureReady(Bitmap bitmap);
     }
@@ -68,6 +71,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         String preview = "";
         /** What the ring is looking at: surface kind and distance. */
         String surface = "";
+        /** Measurements kept on screen after Save. */
+        int ghostCount;
+        /** How many points this mode takes before it is full. */
+        int pointsAllowed;
         String subtitle = "";
         String hint = "";
         boolean complete;
@@ -593,6 +600,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             float[] candidate = {px, py, pz};
             if (MeasureEngine.distance(last, candidate) < 0.02f) {
                 toast("That is the same spot as the last point \u2014 aim at the other end.");
+                notifyPointRejected();
                 return;
             }
         }
@@ -602,6 +610,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             } else {
                 toast("That is enough points \u2014 tap Save.");
             }
+            notifyPointRejected();
             return;
         }
 
@@ -632,6 +641,15 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                     : "Rough surface: this point came from depth, not a flat plane. Expect a few cm.");
         }
         publishHud(true);
+    }
+
+    private void notifyPointRejected() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onPointRejected();
+            }
+        });
     }
 
     private void notifyPointAdded() {
@@ -1521,7 +1539,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         state.value = value;
         state.preview = preview;
         state.surface = surfaceText();
-        state.subtitle = subtitleWithSuspicion();
+        state.ghostCount = ghosts.size();
+        state.pointsAllowed = engine.pointsAllowed();
+        String subtitle = subtitleWithSuspicion();
+        state.subtitle = subtitle.length() == 0
+                ? engine.modeName()
+                : engine.modeName() + " \u00B7 " + subtitle;
         state.hint = engine.hint();
         state.complete = engine.complete();
         state.imperial = engine.imperial();

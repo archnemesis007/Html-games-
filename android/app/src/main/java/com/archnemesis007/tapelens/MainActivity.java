@@ -11,10 +11,13 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.net.Uri;
@@ -33,7 +36,6 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,7 +46,6 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.CameraConfig;
@@ -92,6 +93,13 @@ public class MainActivity extends Activity {
     private ReticleView reticle;
     private TextView statusView;
     private TextView unitsChip;
+    private TextView messageView;
+    private TextView keptChip;
+    private HorizontalScrollView modeScroller;
+    private long lastPreviewAt;
+    private float addButtonAlpha = 1f;
+    private long lastDragAt;
+
     private TextView torchChip;
     private TextView gridChip;
     private boolean torchOn;
@@ -130,20 +138,25 @@ public class MainActivity extends Activity {
 
         @Override
         public void onToast(String message) {
-            Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+            showMessage(MainActivity.this, message);
         }
 
         @Override
         public void onSaved(String modeName, String valueText, long timestamp) {
             appendHistory(modeName, valueText, timestamp);
             buzz(30);
-            Toast.makeText(MainActivity.this,
-                    "Saved \u2014 " + modeName + " " + valueText, Toast.LENGTH_SHORT).show();
+            showMessage(MainActivity.this,
+                    "Saved \u2014 " + modeName + " " + valueText);
         }
 
         @Override
         public void onPointAdded() {
-            buzz(16);
+            buzzConfirm();
+        }
+
+        @Override
+        public void onPointRejected() {
+            buzzError();
         }
 
         @Override
@@ -182,9 +195,7 @@ public class MainActivity extends Activity {
 
         if (!prefs().getBoolean(PREF_TIP, false)) {
             prefs().edit().putBoolean(PREF_TIP, true).apply();
-            Toast.makeText(this,
-                    "Tap the surface to measure there \u00B7 drag to nudge the ring \u00B7 hold \uFF0B to settle",
-                    Toast.LENGTH_LONG).show();
+            showHelp();
         }
     }
 
@@ -375,6 +386,11 @@ public class MainActivity extends Activity {
         return drawable;
     }
 
+    /** Touch feedback: Android's own ripple over our flat pill, with a mask-free fallback. */
+    private Drawable rippled(Drawable content) {
+        return new RippleDrawable(ColorStateList.valueOf(0x44EAF6FF), content, null);
+    }
+
     private GradientDrawable circle(int fillColor) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setShape(GradientDrawable.OVAL);
@@ -396,9 +412,9 @@ public class MainActivity extends Activity {
     /** Cyan fill = on/selected, outlined = off. One place, so every chip agrees. */
     private void styleChip(TextView view, boolean selected) {
         view.setTextColor(Color.parseColor(selected ? "#04121a" : "#a9bed2"));
-        view.setBackground(selected
+        view.setBackground(rippled(selected
                 ? pill(Color.parseColor("#4ce0ff"), 0, 20f)
-                : pill(Color.parseColor("#123248"), Color.parseColor("#2a5b74"), 20f));
+                : pill(Color.parseColor("#123248"), Color.parseColor("#2a5b74"), 20f)));
     }
 
     private LinearLayout.LayoutParams chipParams() {
@@ -442,6 +458,7 @@ public class MainActivity extends Activity {
                             aimDragging = true;
                         }
                         if (aimDragging) {
+                            lastDragAt = SystemClock.uptimeMillis();
                             float limit = dp(AIM_LIMIT_DP);
                             float dx = aimBaseX + (event.getX() - aimStartX);
                             float dy = aimBaseY + (event.getY() - aimStartY);
@@ -452,12 +469,18 @@ public class MainActivity extends Activity {
                     }
                     case MotionEvent.ACTION_UP: {
                         if (aimDragging) {
+                            lastDragAt = SystemClock.uptimeMillis();
+                            return true;
+                        }
+                        // A tap that follows a drag is usually the finger settling, not an
+                        // intention to measure — ignore it briefly instead of dropping a point.
+                        if (SystemClock.uptimeMillis() - lastDragAt < 260L) {
                             return true;
                         }
                         long held = SystemClock.uptimeMillis() - aimDownTime;
                         if (held >= 450L) {
                             setAim(0f, 0f);
-                            Toast.makeText(MainActivity.this, "Aim re-centred.", Toast.LENGTH_SHORT).show();
+                            showMessage(MainActivity.this, "Aim re-centred.");
                         } else {
                             renderer.requestAddAt(aimStartX, aimStartY);
                         }
@@ -516,6 +539,18 @@ public class MainActivity extends Activity {
         });
         topBar.addView(gridChip, chipParams());
 
+        keptChip = chip("kept", false);
+        keptChip.setContentDescription("Measurements kept on screen. Tap to clear them.");
+        keptChip.setVisibility(View.GONE);
+        keptChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderer.requestClearGhosts();
+                showMessage("Kept measurements cleared.");
+            }
+        });
+        topBar.addView(keptChip, chipParams());
+
         TextView historyChip = chip("\u2261", false);
         historyChip.setContentDescription("Saved measurements");
         historyChip.setOnClickListener(new View.OnClickListener() {
@@ -531,7 +566,7 @@ public class MainActivity extends Activity {
         calibrateChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showCalibration();
+                showOptions();
             }
         });
         topBar.addView(calibrateChip, chipParams());
@@ -540,8 +575,9 @@ public class MainActivity extends Activity {
         topStack.addView(toolScroller, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
+        modeScroller = new HorizontalScrollView(this);
+        modeScroller.setHorizontalScrollBarEnabled(false);
+        HorizontalScrollView scroller = modeScroller;
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < MeasureEngine.MODE_NAMES.length; i++) {
@@ -665,6 +701,18 @@ public class MainActivity extends Activity {
         cardParams.bottomMargin = dp(18);
         bottom.addView(resultCard, cardParams);
 
+        messageView = new TextView(this);
+        messageView.setTextSize(13f);
+        messageView.setTextColor(Color.parseColor("#dceaf6"));
+        messageView.setGravity(Gravity.CENTER);
+        messageView.setPadding(dp(16), dp(9), dp(16), dp(9));
+        messageView.setBackground(pill(Color.argb(225, 9, 18, 28), Color.argb(110, 140, 200, 240), 20f));
+        messageView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        messageParams.bottomMargin = dp(10);
+        bottom.addView(messageView, messageParams);
+
         LinearLayout buttonRow = new LinearLayout(this);
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         buttonRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -685,7 +733,7 @@ public class MainActivity extends Activity {
         addButton.setContentDescription("Place a point at the ring. Hold to settle.");
         addButton.setTextSize(30f);
         addButton.setTextColor(Color.parseColor("#04121a"));
-        addButton.setBackground(circle(Color.parseColor("#4ce0ff")));
+        addButton.setBackground(rippled(circle(Color.parseColor("#4ce0ff"))));
         addButton.setPadding(0, 0, 0, dp(4));
         // Hold to settle: samples gathered while the finger is down are reduced to a median,
         // so hand tremor and ARCore jitter cancel instead of landing in the measurement.
@@ -694,16 +742,16 @@ public class MainActivity extends Activity {
             public boolean onTouch(View v, MotionEvent event) {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        v.setAlpha(0.72f);
-                        v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        v.animate().alpha(0.7f).setDuration(80).start();
+                        buzzTick();
                         renderer.beginGather();
                         return true;
                     case MotionEvent.ACTION_UP:
-                        v.setAlpha(1f);
+                        v.animate().alpha(addButtonAlpha).setDuration(90).start();
                         renderer.endGather();
                         return true;
                     case MotionEvent.ACTION_CANCEL:
-                        v.setAlpha(1f);
+                        v.animate().alpha(addButtonAlpha).setDuration(90).start();
                         return true;
                     default:
                         return true;
@@ -728,8 +776,7 @@ public class MainActivity extends Activity {
             public boolean onLongClick(View v) {
                 renderer.requestClearGhosts();
                 renderer.requestClear();
-                Toast.makeText(MainActivity.this, "Cleared, including kept measurements.",
-                        Toast.LENGTH_SHORT).show();
+                showMessage(MainActivity.this, "Cleared, including kept measurements.");
                 return true;
             }
         });
@@ -751,7 +798,7 @@ public class MainActivity extends Activity {
         button.setText(label);
         button.setTextSize(20f);
         button.setTextColor(Color.parseColor("#cfe3f2"));
-        button.setBackground(circle(color));
+        button.setBackground(rippled(circle(color)));
         button.setPadding(0, 0, 0, 0);
         return button;
     }
@@ -792,34 +839,83 @@ public class MainActivity extends Activity {
         lastModeIndex = state.modeIndex;
         imperial = state.imperial;
 
+        if (state.ghostCount > 0) {
+            keptChip.setText("kept " + state.ghostCount);
+            keptChip.setVisibility(View.VISIBLE);
+        } else {
+            keptChip.setVisibility(View.GONE);
+        }
+
         boolean complete = state.complete && state.value.length() > 0;
         boolean previewing = !complete && state.preview.length() > 0;
+        long now = SystemClock.uptimeMillis();
+        if (previewing) {
+            lastPreviewAt = now;
+        }
+        // A single lost frame must not make the card blink: hold the last preview for a beat.
+        if (!complete && !previewing && resultCard.getVisibility() == View.VISIBLE
+                && now - lastPreviewAt < 320L) {
+            previewing = true;
+        }
 
         if (complete) {
             valueView.setText("\u2248 " + state.value);
-            valueView.setAlpha(1f);
+            animateValueAlpha(1f);
             subtitleView.setText(state.subtitle);
             cardRow.setVisibility(View.VISIBLE);
-            resultCard.setVisibility(View.VISIBLE);
+            showCard(true);
             lastValue = state.value;
             lastMode = state.modeName;
         } else if (previewing) {
-            // The value moves while you move, but it is muted and has no Save: never looks final.
-            valueView.setText("\u2248 " + state.preview);
-            valueView.setAlpha(0.5f);
-            subtitleView.setText("live \u2014 place the point to keep it");
+            if (state.preview.length() > 0) {
+                valueView.setText("\u2248 " + state.preview);
+                subtitleView.setText(state.modeName + " \u00B7 live, place the point to keep it");
+            }
+            animateValueAlpha(0.55f);
             cardRow.setVisibility(View.GONE);
-            resultCard.setVisibility(View.VISIBLE);
+            showCard(true);
             lastValue = "";
         } else {
-            resultCard.setVisibility(View.GONE);
+            showCard(false);
             lastValue = "";
         }
 
-        // Level mode needs no points, so the point buttons would be dead weight there.
+        // Level mode needs no points, and a full mode cannot take another one: say it with the
+        // button instead of letting the tap be refused after the fact.
         boolean level = state.modeIndex == MeasureEngine.LEVEL;
+        boolean full = state.pointCount >= state.pointsAllowed;
         addButton.setVisibility(level ? View.INVISIBLE : View.VISIBLE);
         undoButton.setVisibility(level ? View.INVISIBLE : View.VISIBLE);
+        addButtonAlpha = (!level && !full) ? 1f : 0.45f;
+        if (Math.abs(addButton.getAlpha() - addButtonAlpha) > 0.02f) {
+            addButton.animate().alpha(addButtonAlpha).setDuration(140).start();
+        }
+    }
+
+    /** Fade + slide the result card instead of snapping it in and out. */
+    private void showCard(boolean visible) {
+        if (visible) {
+            if (resultCard.getVisibility() != View.VISIBLE) {
+                resultCard.setVisibility(View.VISIBLE);
+                resultCard.setAlpha(0f);
+                resultCard.setTranslationY(dp(10));
+                resultCard.animate().alpha(1f).translationY(0f).setDuration(150).start();
+            }
+        } else if (resultCard.getVisibility() == View.VISIBLE) {
+            resultCard.animate().alpha(0f).translationY(dp(8)).setDuration(120)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            resultCard.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    }
+
+    private void animateValueAlpha(float target) {
+        if (Math.abs(valueView.getAlpha() - target) > 0.02f) {
+            valueView.animate().alpha(target).setDuration(140).start();
+        }
     }
 
     private void switchMode(int index) {
@@ -831,6 +927,10 @@ public class MainActivity extends Activity {
         renderer.requestMode(index);
         syncModeChips(index);
         lastModeIndex = index;
+        if (modeScroller != null && index < modeChips.size()) {
+            View chipView = modeChips.get(index);
+            modeScroller.smoothScrollTo(Math.max(0, chipView.getLeft() - dp(20)), 0);
+        }
     }
 
     /** Switching mode throws the placed points away — never do that silently. */
@@ -867,7 +967,7 @@ public class MainActivity extends Activity {
             torchCameraId = findTorchCamera();
         }
         if (torchCameraId == null) {
-            Toast.makeText(this, "This phone has no back flash to drive.", Toast.LENGTH_SHORT).show();
+            showMessage(this, "This phone has no back flash to drive.");
             return;
         }
         CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
@@ -882,10 +982,9 @@ public class MainActivity extends Activity {
             torchOn = false;
             styleChip(torchChip, false);
             String reason = e.getClass().getSimpleName();
-            Toast.makeText(this,
+            showMessage(this,
                     on ? "The LED stays off while ARCore holds the camera (" + reason + ")."
-                            : "Could not switch the LED off (" + reason + ").",
-                    Toast.LENGTH_LONG).show();
+                            : "Could not switch the LED off (" + reason + ").");
         }
     }
 
@@ -912,6 +1011,25 @@ public class MainActivity extends Activity {
     }
 
     private void buzz(int millis) {
+        vibrate(VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE));
+    }
+
+    /** Barely-there tick: a control was pressed. */
+    private void buzzTick() {
+        vibrate(VibrationEffect.createOneShot(8, 60));
+    }
+
+    /** A point really landed. */
+    private void buzzConfirm() {
+        vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE));
+    }
+
+    /** Two quick pulses: that did not work. */
+    private void buzzError() {
+        vibrate(VibrationEffect.createWaveform(new long[]{0L, 24L, 62L, 24L}, -1));
+    }
+
+    private void vibrate(VibrationEffect effect) {
         if (vibrator == null) {
             vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
         }
@@ -919,10 +1037,93 @@ public class MainActivity extends Activity {
             return;
         }
         try {
-            vibrator.vibrate(VibrationEffect.createOneShot(millis, VibrationEffect.DEFAULT_AMPLITUDE));
+            vibrator.vibrate(effect);
         } catch (RuntimeException ignored) {
             // Vibration can be blocked by the system; it is only a nicety.
         }
+    }
+
+    /**
+     * Messages live in the layout, above the buttons, and fade in and out. A Toast at the bottom
+     * of the screen covers the very buttons the message is usually talking about.
+     */
+    private void showMessage(String text) {
+        if (messageView == null || text == null || text.length() == 0) {
+            return;
+        }
+        messageView.removeCallbacks(hideMessage);
+        messageView.setText(text);
+        if (messageView.getVisibility() != View.VISIBLE) {
+            messageView.setVisibility(View.VISIBLE);
+            messageView.setAlpha(0f);
+            messageView.setTranslationY(dp(10));
+        }
+        messageView.animate().alpha(1f).translationY(0f).setDuration(150).start();
+        messageView.postDelayed(hideMessage, 2600);
+    }
+
+    private final Runnable hideMessage = new Runnable() {
+        @Override
+        public void run() {
+            if (messageView == null) {
+                return;
+            }
+            messageView.animate().alpha(0f).translationY(dp(6)).setDuration(200)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            messageView.setVisibility(View.GONE);
+                        }
+                    }).start();
+        }
+    };
+
+    /** The gear is a small hub rather than a direct jump into calibration. */
+    private void showOptions() {
+        new AlertDialog.Builder(this)
+                .setTitle("TapeLens")
+                .setItems(new String[]{"Calibrate", "How to use", "What the ring means"},
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which == 0) {
+                                    showCalibration();
+                                } else if (which == 1) {
+                                    showHelp();
+                                } else {
+                                    showLegend();
+                                }
+                            }
+                        })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle("How to use")
+                .setMessage("1 \u00B7 Tap the surface \u2014 a point lands exactly there. Tap a second spot and"
+                        + " the length appears.\n\n"
+                        + "2 \u00B7 Or hold \uFF0B under the ring: the last second of hits is averaged, which"
+                        + " beats a fingertip for accuracy.\n\n"
+                        + "3 \u00B7 Drag the screen to fine-tune the ring, long press to re-centre it.\n\n"
+                        + "4 \u00B7 Save keeps the reading and leaves a faint copy on screen, so the next thing"
+                        + " can be measured without clearing.")
+                .setPositiveButton("Got it", null)
+                .show();
+    }
+
+    private void showLegend() {
+        new AlertDialog.Builder(this)
+                .setTitle("What the ring means")
+                .setMessage("Green, full ring \u2014 a tracked flat surface in good range. Trust it.\n\n"
+                        + "Pale blue, thin ring \u2014 the hit came from depth or the camera, or it is past"
+                        + " 5 m. Expect a few centimetres.\n\n"
+                        + "Amber \u2014 a wall, where this mode needs the floor first.\n\n"
+                        + "Faint white \u2014 nothing to measure there.\n\n"
+                        + "The small line under the hint names what the ring is on and how far away it is.")
+                .setPositiveButton("Close", null)
+                .show();
     }
 
     private void copyResult() {
@@ -936,7 +1137,7 @@ public class MainActivity extends Activity {
         }
         clipboard.setPrimaryClip(ClipData.newPlainText("TapeLens", text));
         buzz(12);
-        Toast.makeText(this, "Copied: " + text, Toast.LENGTH_SHORT).show();
+        showMessage(this, "Copied: " + text);
     }
 
     private void showCalibration() {
@@ -971,7 +1172,7 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface dialog, int which) {
                         prefs().edit().putFloat(PREF_SCALE, 1f).apply();
                         renderer.requestSetScale(1f);
-                        Toast.makeText(MainActivity.this, "Correction cleared.", Toast.LENGTH_SHORT).show();
+                        showMessage(MainActivity.this, "Correction cleared.");
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -990,19 +1191,17 @@ public class MainActivity extends Activity {
         float measured = parseNumber(measuredText);
         float actual = parseNumber(actualText);
         if (measured <= 0f || actual <= 0f) {
-            Toast.makeText(this, "Both numbers are needed, in cm.", Toast.LENGTH_SHORT).show();
+            showMessage(this, "Both numbers are needed, in cm.");
             return;
         }
         float factor = actual / measured;
         if (factor < 0.9f || factor > 1.1f) {
-            Toast.makeText(this, "That is over a 10% correction \u2014 check both numbers.",
-                    Toast.LENGTH_LONG).show();
+            showMessage(this, "That is over a 10% correction \u2014 check both numbers.");
             return;
         }
         prefs().edit().putFloat(PREF_SCALE, factor).apply();
         renderer.requestSetScale(factor);
-        Toast.makeText(this, String.format(Locale.US, "Correction %.4f\u00D7 applied.", factor),
-                Toast.LENGTH_SHORT).show();
+        showMessage(this, String.format(Locale.US, "Correction %.4f\u00D7 applied.", factor));
     }
 
     private float parseNumber(String text) {
@@ -1038,7 +1237,7 @@ public class MainActivity extends Activity {
                 }
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                 out.close();
-                Toast.makeText(this, "Saved to Pictures/TapeLens", Toast.LENGTH_LONG).show();
+                showMessage(this, "Saved to Pictures/TapeLens");
             } else {
                 // Android 8-9: no MediaStore volume access without a storage permission, so keep
                 // the file in the app's own Pictures folder and say where it is.
@@ -1050,11 +1249,10 @@ public class MainActivity extends Activity {
                 FileOutputStream out = new FileOutputStream(file);
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                 out.close();
-                Toast.makeText(this, "Saved to " + file.getAbsolutePath(), Toast.LENGTH_LONG).show();
+                showMessage(this, "Saved to " + file.getAbsolutePath());
             }
         } catch (Exception e) {
-            Toast.makeText(this, "Could not save the photo (" + e.getClass().getSimpleName() + ").",
-                    Toast.LENGTH_LONG).show();
+            showMessage(this, "Could not save the photo (" + e.getClass().getSimpleName() + ").");
         } finally {
             bitmap.recycle();
         }
@@ -1111,7 +1309,7 @@ public class MainActivity extends Activity {
             rebuilt.append(rows[i]);
         }
         prefs().edit().putString(PREF_HISTORY, rebuilt.toString()).apply();
-        Toast.makeText(this, "Deleted.", Toast.LENGTH_SHORT).show();
+        showMessage(this, "Deleted.");
     }
 
     private void shareHistory(String[] rows) {
@@ -1135,7 +1333,7 @@ public class MainActivity extends Activity {
     private void showHistory() {
         String existing = prefs().getString(PREF_HISTORY, "");
         if (existing == null || existing.length() == 0) {
-            Toast.makeText(this, "Nothing saved yet.", Toast.LENGTH_SHORT).show();
+            showMessage(this, "Nothing saved yet.");
             return;
         }
         final String[] rows = existing.split("\n");
@@ -1165,7 +1363,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         prefs().edit().remove(PREF_HISTORY).apply();
-                        Toast.makeText(MainActivity.this, "History cleared.", Toast.LENGTH_SHORT).show();
+                        showMessage(MainActivity.this, "History cleared.");
                     }
                 })
                 .setPositiveButton("Close", null)
