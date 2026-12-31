@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v10/app-release.apk>
-(`sha256 5d337a08…5cad527e`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v11/app-release.apk>
+(`sha256 0145d4ac…d04765f`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -16,7 +16,7 @@ Newer builds install straight over older ones — CI signs every build with the 
 | **Distance** | straight line between two points in 3D | 2 | — |
 | **Path** | open chain of segments | 2–16 | direct distance in the subtitle |
 | **Perimeter** | closed outline of a room | 3–16 | **true floor area** (shoelace) — L-shapes work |
-| **Area** | rectangle from two opposite corners | 2 | W × D in the subtitle |
+| **Area** | corners on the floor, tapped in any order | 3–6 | true polygon area; convex hull when the taps crossed |
 | **Volume** | box through three corners | 3 | W × D × H, drawn as 12 edges |
 | **Angle** | angle at a corner | 3 | arm lengths |
 | **Level** | the phone itself as a sighting level | 0 | live degrees + % grade |
@@ -76,6 +76,13 @@ Hit selection ranks a tracked plane above a depth estimate above a bare feature 
 depth points are re-estimated every frame and are not part of ARCore's world map — that is exactly why a
 marker placed on one slides off the object as the phone moves. Points are anchored with the hit's
 own anchor, so they stay glued to what you measured.
+
+## Live values where there is no surface
+
+Aim the ring at a bottle's top, a box lid or a bucket rim: the card reads the height *before* you
+tap. The tap ray is known, so the point it would create at the previous point's distance is computed
+every frame — tilt up the object and the number follows. The ring turns soft blue and the status line
+says `no surface · by distance`, so an estimate is never dressed up as a measurement.
 
 ## Precise points: measure by stepping sideways
 
@@ -159,7 +166,7 @@ height    = |y_top − y_floor|                      Y is gravity-aligned, metre
 distance  = √(Δx² + Δy² + Δz²)
 path      = Σ segments
 perimeter = Σ segments + closing segment
-area      = |Δx| × |Δz|                (rectangle)   shoelace for a polygon
+area      = shoelace when the outline is simple, else convex-hull shoelace
 volume    = |Δx| × |Δy| × |Δz|         (box through the tapped corners)
 angle     = angle at the vertex between the two arms
 level     = asin of the camera's forward vector's Y, in degrees; % = tan(angle)
