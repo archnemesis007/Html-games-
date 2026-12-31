@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v8/app-release.apk>
-(`sha256 99059a67…e9f4f9b`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v9/app-release.apk>
+(`sha256 fdb9a099…cf754f53c`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -76,6 +76,24 @@ Hit selection ranks a tracked plane above a depth estimate above a bare feature 
 depth points are re-estimated every frame and are not part of ARCore's world map — that is exactly why a
 marker placed on one slides off the object as the phone moves. Points are anchored with the hit's
 own anchor, so they stay glued to what you measured.
+
+## Measuring things that have no surface on top
+
+A bottle, a box lid, a door frame: there is nothing up there for the camera to hit. So when a tap
+finds no tracked plane, the tap pixel is turned into a **ray** and intersected with a plane through
+the point you already measured — vertical and facing the camera normally, horizontal for Area and
+Perimeter. The point lands at the *first point's distance*, which is real geometry rather than a
+depth guess.
+
+How to use it:
+
+1. Stand about 1 m away with the phone roughly facing the object.
+2. **Tap the floor right at the object's base** — the ring must be green, which means a real tracked
+   plane, not a depth estimate.
+3. **Tap the top of the object.** No surface needed; the card says "one point placed by distance".
+
+The base has to be a real plane, and it has to be *at* the object: the projected point inherits the
+base's distance, so a base tapped 30 cm in front of the bottle pushes the top 30 cm closer too.
 
 ## How it feels
 

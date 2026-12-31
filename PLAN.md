@@ -147,6 +147,7 @@ tools/make-icons.py   regenerates the icons (stdlib only)
 | 7 More modes (v5) | Done — Perimeter (with shoelace area), Volume, Level, Diameter. Nine modes total. |
 | 8 Camera pack (v5) | Done — sharpest camera config, torch via CameraManager, 3×3 grid. No zoom: ARCore exposes none. |
 | 9 Audit (v5.1) | Done — seven bugs found by reading the code end to end; listed in §7a. |
+| 13 No-surface points (v9) | Done — ray projection onto the first point's distance; floor must be a real plane; close-range hint. |
 | 12 Smoothness (v8) | Done — in-app messages, ripples, animated card with preview debounce, haptic vocabulary, tap guard, kept chip, settings hub, first-run help. |
 | 11 Hit quality (v7) | Done — plane > depth > point ranking, hit anchors, artefact rejection, surface readout. Fixes the two reported faults. |
 | 10 UX pass (v6) | Done — live preview value, ghost measurements kept after Save, confirmation before discarding points, Level hides dead buttons, remembered mode/units, TalkBack labels. |
