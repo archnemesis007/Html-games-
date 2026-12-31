@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v5.1/app-release.apk>
-(`sha256 d351f855…ecf35487`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v6/app-release.apk>
+(`sha256 66a29d7d…a281b963`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -32,8 +32,8 @@ Metric ⇄ imperial from the top-left chip (cm / m / m² / m³ / ° or ft·in / 
 | **＋ (hold)** | place a point at the ring; holding gathers hits and takes their median |
 | **drag anywhere** | fine-tune the ring (up to 90 dp off-centre); **long press** re-centres it |
 | **loupe** | 3× magnifier above the ring: the patch of surface you are really on |
-| **↶ / ✕** | undo last point / clear the measurement |
-| **result card** | ≈ value · **tap it to copy** · **Save** stores it · **Photo** saves the view |
+| **↶ / ✕** | undo last point / clear this measurement (long press ✕ also clears kept ones) |
+| **result card** | muted value while you aim (live preview) · solid once placed · **tap it to copy** · **Save** stores it and leaves a faint ghost · **Photo** saves the view |
 | **Torch** | drives the phone's LED through Android's camera service (see limits) |
 | **Grid** | 3×3 alignment overlay |
 | **⚙** | calibrate: measured vs real length → every reading is corrected by that ratio |
@@ -50,6 +50,16 @@ Metric ⇄ imperial from the top-left chip (cm / m / m² / m³ / ° or ft·in / 
 
 Both paths end in the same place: hit test → anchor → the same maths, the same floor rules, the
 same undo.
+
+## What it remembers, and what it warns you about
+
+- **Remembered between launches:** mode, metric/imperial, calibration factor.
+- **Kept on screen after Save:** up to six faint ghost measurements, so one walk round a room
+  covers door, window and ceiling without clearing anything.
+- **Asks before losing work:** switching mode with points placed shows a confirmation; re-tapping
+  the mode you are already in does nothing rather than wiping the measurement.
+- **Never shows a fake result:** the live value is muted and has no Save/Photo until the point is
+  actually placed. Level mode hides ＋ and ↶, which have nothing to do there.
 
 ## Accuracy features
 
