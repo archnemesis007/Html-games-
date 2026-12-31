@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v11/app-release.apk>
-(`sha256 0145d4ac…d04765f`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v12/app-release.apk>
+(`sha256 de4b35da…5402cde`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -117,6 +117,19 @@ How to use it:
 
 The base has to be a real plane, and it has to be *at* the object: the projected point inherits the
 base's distance, so a base tapped 30 cm in front of the bottle pushes the top 30 cm closer too.
+
+## The screen
+
+One panel at the bottom holds everything that talks to you: message → value → subtitle → hint →
+surface readout → **Save** → undo · precise · ＋ · clear. The top row is the wordmark, the units
+switch, the *kept* chip and the gear. Torch, grid, photo, saved measurements, calibration, help and
+the ring legend live behind the gear — 8 visible controls instead of 17.
+
+- **Save** is a full-width button that only exists when there is something to save.
+- **The surface readout** (`flat surface · 1.2 m`, `no surface · by distance`, `depth only · rough`)
+  sits under the value, so "why is this number wrong" is answered where you are already looking.
+- **An estimate always looks like one**: a projected point turns the ring soft blue, a parallax point
+  adds `precise points`, a depth guess says `rough`.
 
 ## How it feels
 
