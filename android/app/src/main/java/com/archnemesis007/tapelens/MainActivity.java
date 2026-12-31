@@ -15,6 +15,8 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -96,7 +98,7 @@ public class MainActivity extends Activity {
     private final List<TextView> modeChips = new ArrayList<TextView>();
 
     private Vibrator vibrator;
-    private Config arConfig;
+    private String torchCameraId;
     private String lastValue = "";
     private String lastMode = "";
 
@@ -259,7 +261,6 @@ public class MainActivity extends Activity {
                 config.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);
             }
             session.configure(config);
-            arConfig = config;
             selectCameraConfig(session);
 
             int rotation = getDisplayRotation();
@@ -749,28 +750,57 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * The torch is a flash-mode on the session Config, not a camera-config switch: ARCore holds
-     * the LED on for us. Devices that cannot do it simply refuse the new configuration.
+     * ARCore 1.41 exposes no flash control of its own, so the LED is driven through Android's
+     * camera service instead. Plenty of phones refuse that while ARCore holds the camera open
+     * (CAMERA_IN_USE) — in that case say so plainly rather than leaving a dead button.
      */
     private void toggleTorch(boolean on) {
-        if (session == null || arConfig == null) {
-            Toast.makeText(this, "Start the camera first.", Toast.LENGTH_SHORT).show();
+        if (torchCameraId == null) {
+            torchCameraId = findTorchCamera();
+        }
+        if (torchCameraId == null) {
+            Toast.makeText(this, "This phone has no back flash to drive.", Toast.LENGTH_SHORT).show();
             return;
         }
-        arConfig.setFlashMode(on ? Config.FlashMode.TORCH : Config.FlashMode.OFF);
+        CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+        if (manager == null) {
+            return;
+        }
         try {
-            if (!session.isSupported(arConfig)) {
-                arConfig.setFlashMode(Config.FlashMode.OFF);
-                Toast.makeText(this, "This camera cannot hold the torch on.", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            session.configure(arConfig);
+            manager.setTorchMode(torchCameraId, on);
             torchOn = on;
             styleChip(torchChip, torchOn);
-        } catch (RuntimeException e) {
-            arConfig.setFlashMode(Config.FlashMode.OFF);
-            Toast.makeText(this, "Torch failed: " + e.getClass().getSimpleName(), Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            torchOn = false;
+            styleChip(torchChip, false);
+            String reason = e.getClass().getSimpleName();
+            Toast.makeText(this,
+                    on ? "The LED stays off while ARCore holds the camera (" + reason + ")."
+                            : "Could not switch the LED off (" + reason + ").",
+                    Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** The back camera that actually has a flash unit. */
+    private String findTorchCamera() {
+        CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+        if (manager == null) {
+            return null;
+        }
+        try {
+            for (String id : manager.getCameraIdList()) {
+                CameraCharacteristics characteristics = manager.getCameraCharacteristics(id);
+                Boolean flash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                Integer facing = characteristics.get(CameraCharacteristics.LENS_FACING);
+                if (flash != null && flash.booleanValue()
+                        && facing != null && facing.intValue() == CameraCharacteristics.LENS_FACING_BACK) {
+                    return id;
+                }
+            }
+        } catch (Exception ignored) {
+            // Any camera-service complaint just means "no torch here".
+        }
+        return null;
     }
 
     private void buzz(int millis) {

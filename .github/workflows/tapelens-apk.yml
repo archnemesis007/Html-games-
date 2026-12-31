@@ -204,9 +204,13 @@ jobs:
                   print('::error title=Missing class::' + cls)
                   continue
               _utf8, methods = parse(jar.read(cls))
+              picked = []
               for name, desc in methods:
                   if '*' in wanted or any(name.startswith(w) for w in wanted):
-                      print('::notice title=%s::%s%s' % (cls.split('/')[-1], name, desc))
+                      picked.append(name + desc)
+              if picked:
+                  joined = ' '.join(picked)
+                  print('::notice title=%s::%s' % (cls.split('/')[-1], joined[:900]))
           PYDIAG
 
       - name: Verify signature
