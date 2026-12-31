@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v7/app-release.apk>
-(`sha256 b4cc8960…a950153d`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v8/app-release.apk>
+(`sha256 99059a67…e9f4f9b`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -76,6 +76,21 @@ Hit selection ranks a tracked plane above a depth estimate above a bare feature 
 depth points are re-estimated every frame and are not part of ARCore's world map — that is exactly why a
 marker placed on one slides off the object as the phone moves. Points are anchored with the hit's
 own anchor, so they stay glued to what you measured.
+
+## How it feels
+
+- **Messages live in the layout**, above the buttons, and fade in and out — no system toast ever
+  covers the control it is talking about.
+- **Every control ripples**; the big ＋ presses in and back out with an animation.
+- **The result card eases in**: muted while it is a live preview, solid once the point is placed,
+  and a single lost camera frame does not make it blink.
+- **Haptics carry meaning**: a tick when you press a control, a confirm when a point lands, a double
+  pulse when a point is refused.
+- **A tap right after a drag is ignored** — the finger settling is not a measurement.
+- **The ＋ dims** when the current mode cannot take another point, and Level hides it entirely.
+- **"kept n"** appears when measurements are pinned; tap it to clear them.
+- **⚙ is a small hub**: Calibrate · How to use · What the ring means. The help card also appears on
+  first launch.
 
 ## What it remembers, and what it warns you about
 
