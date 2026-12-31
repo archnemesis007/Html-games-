@@ -838,7 +838,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         // there is nothing to hit there, but the point a tap would create is already known (the tap
         // ray at the distance of the point before it). Showing it while you aim means a height can
         // be read by tilting the phone, without a second hit or a second guess.
-        boolean unresolved = !hitValid || hitQuality != QUALITY_PLANE;
+        boolean unresolved = !hitValid || hitQuality != QUALITY_PLANE
+                || (engine.mode() == MeasureEngine.HEIGHT && engine.count() == 1);
         if (unresolved && engine.count() > 0 && engine.count() < engine.pointsAllowed()
                 && engine.mode() != MeasureEngine.LEVEL) {
             boolean floorMode = engine.mode() == MeasureEngine.AREA
@@ -1201,7 +1202,13 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         boolean foundSurface = sampleHit(frame, x, y, wantsFloor);
         boolean onPlane = foundSurface && hitQuality == QUALITY_PLANE;
 
-        if (!onPlane && engine.count() > 0) {
+        // Height mode, second point: this is the TOP of the object, and a plane hit here is almost
+        // always the floor *behind* it. Aim a centimetre below the top and the ray sails past the
+        // object onto the ground again — that is how a 25 cm bottle read 3 cm, twice. So the top is
+        // always placed on the vertical plane through the base, whatever happens to be behind it.
+        boolean heightTop = engine.mode() == MeasureEngine.HEIGHT && engine.count() == 1;
+
+        if ((!onPlane || heightTop) && engine.count() > 0) {
             // Nothing solid where the finger is (the top of a bottle, the rim of a box). Place the
             // point at the distance of the point already measured instead of guessing.
             boolean floorMode = engine.mode() == MeasureEngine.AREA
@@ -1210,6 +1217,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             if (projectTapOntoPlane(frame, x, y, previous, floorMode, projectedPoint)) {
                 placePoint(projectedPoint[0], projectedPoint[1], projectedPoint[2],
                         floorMode, cameraQuaternion, false, SOURCE_PROJECTED);
+                if (heightTop && engine.complete() && engine.value() < 0.02f) {
+                    toast("That point is level with the base \u2014 aim at the top of the object,"
+                            + " not at the floor behind it.");
+                }
                 updateHitTest(frame);
                 return;
             }

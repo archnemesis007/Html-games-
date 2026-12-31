@@ -440,6 +440,16 @@ public class MainActivity extends Activity {
         return params;
     }
 
+    /**
+     * The screen, rebuilt around one idea: you are looking through a viewfinder, so every control
+     * lives in a single panel at the bottom, and everything that is not a measurement lives behind
+     * the gear.
+     *
+     *   top     : wordmark ... units, kept, gear
+     *   rail    : the nine modes, scrolled to whichever is selected
+     *   centre  : the ring, and the screen itself for tap / drag / long press
+     *   panel   : message, value card, hint + surface line, Save, and the four actions
+     */
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor(BG));
@@ -447,9 +457,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         reticle = new ReticleView(this);
-        FrameLayout.LayoutParams reticleParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        root.addView(reticle, reticleParams);
+        root.addView(reticle, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Three gestures on the empty screen:
         //   tap            -> measure exactly there (tap one spot, tap another)
@@ -510,16 +519,24 @@ public class MainActivity extends Activity {
             }
         });
 
-        // ---- top stack: tools on one row, modes on the next (mode names are long)
-        LinearLayout topStack = new LinearLayout(this);
-        topStack.setOrientation(LinearLayout.VERTICAL);
-        topStack.setPadding(dp(10), dp(10), dp(10), 0);
+        /* ------------------------------- top row ------------------------------- */
 
-        HorizontalScrollView toolScroller = new HorizontalScrollView(this);
-        toolScroller.setHorizontalScrollBarEnabled(false);
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(16), dp(12), dp(12), dp(4));
+
+        TextView wordmark = new TextView(this);
+        wordmark.setText("TapeLens");
+        wordmark.setTextSize(12f);
+        wordmark.setLetterSpacing(0.16f);
+        wordmark.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        wordmark.setTextColor(Color.parseColor("#7f9bb0"));
+        topBar.addView(wordmark, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        View topSpacer = new View(this);
+        topBar.addView(topSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
 
         unitsChip = chip("cm", false);
         unitsChip.setContentDescription("Switch between metric and imperial");
@@ -533,28 +550,6 @@ public class MainActivity extends Activity {
         });
         topBar.addView(unitsChip);
 
-        torchChip = chip("Torch", false);
-        torchChip.setContentDescription("Turn the camera light on or off");
-        torchChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleTorch(!torchOn);
-            }
-        });
-        topBar.addView(torchChip, chipParams());
-
-        gridChip = chip("Grid", false);
-        gridChip.setContentDescription("Show or hide the 3 by 3 grid");
-        gridChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                gridOn = !gridOn;
-                reticle.setGrid(gridOn);
-                styleChip(gridChip, gridOn);
-            }
-        });
-        topBar.addView(gridChip, chipParams());
-
         keptChip = chip("kept", false);
         keptChip.setContentDescription("Measurements kept on screen. Tap to clear them.");
         keptChip.setVisibility(View.GONE);
@@ -567,38 +562,37 @@ public class MainActivity extends Activity {
         });
         topBar.addView(keptChip, chipParams());
 
-        TextView historyChip = chip("\u2261", false);
-        historyChip.setContentDescription("Saved measurements");
-        historyChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showHistory();
-            }
-        });
-        topBar.addView(historyChip, chipParams());
-
-        TextView calibrateChip = chip("\u2699", false);
-        calibrateChip.setContentDescription("Calibrate the measurements");
-        calibrateChip.setOnClickListener(new View.OnClickListener() {
+        TextView gearChip = chip("\u2699", false);
+        gearChip.setContentDescription("Settings, help and history");
+        gearChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showOptions();
             }
         });
-        topBar.addView(calibrateChip, chipParams());
+        topBar.addView(gearChip, chipParams());
 
-        toolScroller.addView(topBar);
-        topStack.addView(toolScroller, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Torch and grid are still real state, just not on the main screen any more: they live in
+        // the gear menu and keep themselves in sync through these two views.
+        torchChip = chip("Torch off", false);
+        gridChip = chip("Grid off", false);
+
+        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        topParams.gravity = Gravity.TOP;
+        root.addView(topBar, topParams);
+
+        /* ------------------------------ mode rail ------------------------------ */
 
         modeScroller = new HorizontalScrollView(this);
         modeScroller.setHorizontalScrollBarEnabled(false);
-        HorizontalScrollView scroller = modeScroller;
+        modeScroller.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < MeasureEngine.MODE_NAMES.length; i++) {
             final int index = i;
             TextView view = chip(MeasureEngine.MODE_NAMES[i], i == MeasureEngine.HEIGHT);
+            view.setContentDescription("Measure " + MeasureEngine.MODE_NAMES[i]);
             view.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -611,61 +605,84 @@ public class MainActivity extends Activity {
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            params.leftMargin = dp(6);
+            params.rightMargin = dp(6);
             modeRow.addView(view, params);
             modeChips.add(view);
         }
-        scroller.addView(modeRow);
-        LinearLayout.LayoutParams scrollerParams = new LinearLayout.LayoutParams(
+        modeScroller.addView(modeRow);
+        FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        scrollerParams.topMargin = dp(8);
-        topStack.addView(scroller, scrollerParams);
+        railParams.gravity = Gravity.TOP;
+        railParams.topMargin = dp(54);
+        root.addView(modeScroller, railParams);
 
-        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        topParams.gravity = Gravity.TOP;
-        root.addView(topStack, topParams);
+        /* --------------------------- bottom panel ---------------------------- */
 
-        // ---- status pill
-        statusView = new TextView(this);
-        statusView.setTextSize(13f);
-        statusView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        statusView.setTextColor(Color.parseColor("#d6e7f4"));
-        statusView.setGravity(Gravity.CENTER);
-        statusView.setPadding(dp(16), dp(10), dp(16), dp(10));
-        statusView.setBackground(pill(Color.argb(200, 8, 14, 22), Color.argb(90, 120, 170, 210), 24f));
-        statusView.setText("Starting camera\u2026");
-        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(14), dp(12), dp(14), dp(10));
+        GradientDrawable panelBackground = new GradientDrawable();
+        panelBackground.setColor(Color.argb(212, 7, 13, 20));
+        panelBackground.setCornerRadius(dp(26));
+        panelBackground.setStroke(dp(1), Color.argb(70, 120, 175, 210));
+        panel.setBackground(panelBackground);
+        panel.setElevation(dp(6));
+
+        messageView = new TextView(this);
+        messageView.setTextSize(13f);
+        messageView.setTextColor(Color.parseColor("#dceaf6"));
+        messageView.setGravity(Gravity.CENTER);
+        messageView.setPadding(dp(16), dp(9), dp(16), dp(9));
+        messageView.setBackground(pill(Color.argb(225, 12, 24, 36),
+                Color.argb(110, 140, 200, 240), 20f));
+        messageView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        statusParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        statusParams.topMargin = dp(108);
-        root.addView(statusView, statusParams);
+        messageParams.bottomMargin = dp(8);
+        panel.addView(messageView, messageParams);
 
-        // ---- bottom stack: result card + buttons
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.VERTICAL);
-        bottom.setGravity(Gravity.CENTER_HORIZONTAL);
-        bottom.setPadding(dp(16), 0, dp(16), dp(28));
-
+        // The value card. Its own container so it can fade and slide without touching the buttons.
         resultCard = new LinearLayout(this);
         resultCard.setOrientation(LinearLayout.VERTICAL);
         resultCard.setGravity(Gravity.CENTER_HORIZONTAL);
-        resultCard.setPadding(dp(20), dp(14), dp(20), dp(14));
-        resultCard.setBackground(pill(Color.argb(215, 8, 14, 22), Color.argb(150, 76, 224, 255), 22f));
         resultCard.setVisibility(View.GONE);
 
         valueView = new TextView(this);
-        valueView.setTextSize(34f);
+        valueView.setTextSize(40f);
         valueView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         valueView.setTextColor(Color.parseColor(INK));
         valueView.setGravity(Gravity.CENTER);
+        valueView.setIncludeFontPadding(false);
         resultCard.addView(valueView);
 
         subtitleView = new TextView(this);
         subtitleView.setTextSize(12f);
         subtitleView.setTextColor(Color.parseColor(DIM));
         subtitleView.setGravity(Gravity.CENTER);
-        resultCard.addView(subtitleView);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(2);
+        resultCard.addView(subtitleView, subtitleParams);
+
+        cardRow = new LinearLayout(this);
+        cardRow.setOrientation(LinearLayout.HORIZONTAL);
+        cardRow.setGravity(Gravity.CENTER);
+        TextView copyChip = chip("Copy", false);
+        copyChip.setContentDescription("Copy this measurement");
+        copyChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                copyResult();
+            }
+        });
+        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        copyParams.topMargin = dp(6);
+        cardRow.addView(copyChip, copyParams);
+        cardRow.setVisibility(View.GONE);
+        resultCard.addView(cardRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         resultCard.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -673,68 +690,54 @@ public class MainActivity extends Activity {
                 copyResult();
             }
         });
+        resultCard.setContentDescription("Measurement. Tap to copy.");
+        panel.addView(resultCard, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Hint first, surface readout underneath, always in the same place.
+        statusView = new TextView(this);
+        statusView.setTextSize(12f);
+        statusView.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        statusView.setTextColor(Color.parseColor("#d6e7f4"));
+        statusView.setGravity(Gravity.CENTER);
+        statusView.setText("Starting camera\u2026");
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.topMargin = dp(4);
+        panel.addView(statusView, statusParams);
+
+        // Save appears only when there is something to save, full width: it is the action that
+        // ends a measurement, so it should not be a small word in a corner.
         saveButton = new Button(this);
         saveButton.setText("Save");
-        saveButton.setTextSize(14f);
+        saveButton.setTextSize(15f);
         saveButton.setAllCaps(false);
+        saveButton.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        saveButton.setTextColor(Color.parseColor("#04121a"));
         saveButton.setContentDescription("Save this measurement");
+        saveButton.setBackground(rippled(pill(Color.parseColor("#4ce0ff"), 0, 22f)));
+        saveButton.setVisibility(View.GONE);
         saveButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 renderer.requestSave();
             }
         });
-
-        Button photoButton = new Button(this);
-        photoButton.setText("Photo");
-        photoButton.setTextSize(14f);
-        photoButton.setAllCaps(false);
-        photoButton.setContentDescription("Save a photo of this view");
-        photoButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                renderer.requestCapture();
-            }
-        });
-
-        cardRow = new LinearLayout(this);
-        cardRow.setOrientation(LinearLayout.HORIZONTAL);
-        cardRow.setGravity(Gravity.CENTER);
-        cardRow.addView(saveButton);
-        LinearLayout.LayoutParams photoParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        photoParams.leftMargin = dp(8);
-        cardRow.addView(photoButton, photoParams);
-
         LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        saveParams.topMargin = dp(10);
+        panel.addView(saveButton, saveParams);
+
+        /* ------------------------------ actions ------------------------------ */
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        saveParams.topMargin = dp(8);
-        resultCard.addView(cardRow, saveParams);
+        actionParams.topMargin = dp(10);
 
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardParams.bottomMargin = dp(18);
-        bottom.addView(resultCard, cardParams);
-
-        messageView = new TextView(this);
-        messageView.setTextSize(13f);
-        messageView.setTextColor(Color.parseColor("#dceaf6"));
-        messageView.setGravity(Gravity.CENTER);
-        messageView.setPadding(dp(16), dp(9), dp(16), dp(9));
-        messageView.setBackground(pill(Color.argb(225, 9, 18, 28), Color.argb(110, 140, 200, 240), 20f));
-        messageView.setVisibility(View.GONE);
-        LinearLayout.LayoutParams messageParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        messageParams.bottomMargin = dp(10);
-        bottom.addView(messageView, messageParams);
-
-        LinearLayout buttonRow = new LinearLayout(this);
-        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
-        buttonRow.setGravity(Gravity.CENTER_VERTICAL);
-        buttonRow.setPadding(0, 0, 0, 0);
-
-        undoButton = roundButton("\u21B6", Color.parseColor("#0a121b"));
+        undoButton = roundButton("\u21B6", Color.parseColor("#12212e"));
         undoButton.setContentDescription("Undo last point");
         undoButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -742,7 +745,27 @@ public class MainActivity extends Activity {
                 renderer.requestUndo();
             }
         });
-        buttonRow.addView(undoButton, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        actionRow.addView(undoButton, spacerParams(dp(54), dp(54), 10));
+
+        preciseButton = roundButton("\u2316", Color.parseColor("#12212e"));
+        preciseButton.setTextColor(Color.parseColor("#7fe3ff"));
+        preciseButton.setContentDescription(
+                "Precise point: aim, press, step sideways, press again. Long press cancels.");
+        preciseButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                buzzTick();
+                renderer.requestParallax();
+            }
+        });
+        preciseButton.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                renderer.requestCancelParallax();
+                return true;
+            }
+        });
+        actionRow.addView(preciseButton, spacerParams(dp(54), dp(54), 10));
 
         addButton = new Button(this);
         addButton.setText("\uFF0B");
@@ -774,35 +797,11 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(84), dp(84));
-        addParams.leftMargin = dp(24);
-        addParams.rightMargin = dp(24);
-        buttonRow.addView(addButton, addParams);
+        actionRow.addView(addButton, spacerParams(dp(84), dp(84), 16));
 
-        preciseButton = roundButton("\u2316", Color.parseColor("#11202c"));
-        preciseButton.setTextColor(Color.parseColor("#7fe3ff"));
-        preciseButton.setContentDescription(
-                "Precise point: aim, press, step sideways, press again. Long press cancels.");
-        preciseButton.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                buzzTick();
-                renderer.requestParallax();
-            }
-        });
-        preciseButton.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                renderer.requestCancelParallax();
-                return true;
-            }
-        });
-        LinearLayout.LayoutParams preciseParams = new LinearLayout.LayoutParams(dp(58), dp(58));
-        preciseParams.rightMargin = dp(14);
-        buttonRow.addView(preciseButton, preciseParams);
-
-        Button clearButton = roundButton("\u2715", Color.parseColor("#0a121b"));
-        clearButton.setContentDescription("Clear this measurement. Long press also clears kept ones.");
+        Button clearButton = roundButton("\u2715", Color.parseColor("#12212e"));
+        clearButton.setContentDescription(
+                "Clear this measurement. Long press also clears kept ones.");
         clearButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -818,15 +817,19 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
-        buttonRow.addView(clearButton, new LinearLayout.LayoutParams(dp(58), dp(58)));
+        actionRow.addView(clearButton, spacerParams(dp(54), dp(54), 0));
 
-        bottom.addView(buttonRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        panel.addView(actionRow, actionParams);
 
-        FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bottomParams.gravity = Gravity.BOTTOM;
-        root.addView(bottom, bottomParams);
+        panelParams.gravity = Gravity.BOTTOM;
+        panelParams.leftMargin = dp(12);
+        panelParams.rightMargin = dp(12);
+        panelParams.bottomMargin = dp(12);
+        root.addView(panel, panelParams);
+
+        /* --------------------------- the frozen still --------------------------- */
 
         stillView = new ImageView(this);
         GradientDrawable stillBackground = new GradientDrawable();
@@ -839,8 +842,7 @@ public class MainActivity extends Activity {
         stillView.setVisibility(View.GONE);
         stillView.setAlpha(0f);
         stillView.setContentDescription("Frozen view of the spot under the ring");
-        FrameLayout.LayoutParams stillParams =
-                new FrameLayout.LayoutParams(dp(76), dp(76));
+        FrameLayout.LayoutParams stillParams = new FrameLayout.LayoutParams(dp(76), dp(76));
         stillParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
         stillParams.leftMargin = dp(10);
         root.addView(stillView, stillParams);
@@ -848,6 +850,12 @@ public class MainActivity extends Activity {
         stillRotation = getWindowManager().getDefaultDisplay().getRotation();
 
         return root;
+    }
+
+    private LinearLayout.LayoutParams spacerParams(int width, int height, int leftMargin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height);
+        params.leftMargin = dp(leftMargin);
+        return params;
     }
 
     private Button roundButton(String label, int color) {
@@ -913,6 +921,19 @@ public class MainActivity extends Activity {
         if (!complete && !previewing && resultCard.getVisibility() == View.VISIBLE
                 && now - lastPreviewAt < 320L) {
             previewing = true;
+        }
+
+        if (complete && saveButton.getVisibility() != View.VISIBLE) {
+            saveButton.setVisibility(View.VISIBLE);
+            saveButton.setAlpha(0f);
+            saveButton.animate().alpha(1f).setDuration(160).start();
+        } else if (!complete && saveButton.getVisibility() == View.VISIBLE) {
+            saveButton.animate().alpha(0f).setDuration(120).withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    saveButton.setVisibility(View.GONE);
+                }
+            }).start();
         }
 
         if (complete) {
@@ -1153,18 +1174,41 @@ public class MainActivity extends Activity {
 
     /** The gear is a small hub rather than a direct jump into calibration. */
     private void showOptions() {
+        String torchLabel = torchOn ? "Torch \u00B7 on" : "Torch \u00B7 off";
+        String gridLabel = gridOn ? "Grid \u00B7 on" : "Grid \u00B7 off";
         new AlertDialog.Builder(this)
                 .setTitle("TapeLens")
-                .setItems(new String[]{"Calibrate", "How to use", "What the ring means"},
+                .setItems(new String[]{torchLabel, gridLabel, "Photo of this view",
+                                "Saved measurements", "Calibrate", "How to use",
+                                "What the ring means"},
                         new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface dialog, int which) {
-                                if (which == 0) {
-                                    showCalibration();
-                                } else if (which == 1) {
-                                    showHelp();
-                                } else {
-                                    showLegend();
+                                switch (which) {
+                                    case 0:
+                                        toggleTorch(!torchOn);
+                                        break;
+                                    case 1:
+                                        gridOn = !gridOn;
+                                        reticle.setGrid(gridOn);
+                                        styleChip(gridChip, gridOn);
+                                        showMessage(gridOn ? "Grid on." : "Grid off.");
+                                        break;
+                                    case 2:
+                                        renderer.requestCapture();
+                                        break;
+                                    case 3:
+                                        showHistory();
+                                        break;
+                                    case 4:
+                                        showCalibration();
+                                        break;
+                                    case 5:
+                                        showHelp();
+                                        break;
+                                    default:
+                                        showLegend();
+                                        break;
                                 }
                             }
                         })
