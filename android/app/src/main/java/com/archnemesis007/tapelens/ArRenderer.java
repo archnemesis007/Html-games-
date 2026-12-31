@@ -1,6 +1,7 @@
 package com.archnemesis007.tapelens;
 
 import android.graphics.Bitmap;
+import android.media.Image;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Color;
@@ -32,6 +33,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.Arrays;
 import java.util.List;
 
@@ -60,6 +62,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         /** A point was refused — the cue for a different, "no" buzz. */
         void onPointRejected();
 
+        /** A small greyscale still of what the ring was on when a precise point started. */
+        void onStillCaptured(Bitmap still);
+
         /** A camera frame was read back for the photo button. */
         void onCaptureReady(Bitmap bitmap);
     }
@@ -79,6 +84,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         String hint = "";
         boolean complete;
         boolean imperial;
+        /** A precise point is waiting for the second aim. */
+        boolean parallaxArmed;
         boolean tracking;
         int hitState = ReticleView.STATE_OFF;
         int pointCount;
@@ -227,6 +234,34 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private boolean warnedSoftPoint;
     private boolean notifiedProjection;
     private boolean warnedTooClose;
+
+    /**
+     * Precise points: aim, press, step sideways, press again. Two rays from two positions make a
+     * triangle, and the baseline between the positions is known from the camera pose — so the
+     * answer comes from parallax instead of a depth estimate, which is the most accurate thing an
+     * ARCore app can do without a depth sensor.
+     */
+    /** Where a point came from, which decides how it is described and what is worth warning about. */
+    private static final int SOURCE_HIT = 0;
+    private static final int SOURCE_PROJECTED = 1;
+    private static final int SOURCE_PARALLAX = 2;
+
+    private static final float PARALLAX_MIN_BASELINE = 0.15f;
+    private static final float PARALLAX_MIN_ANGLE = 0.02f;
+    private static final float TAP_ANGULAR_ERROR = 0.0021f;
+
+    private volatile boolean pendingParallax;
+    private volatile boolean pendingCancelParallax;
+    private boolean parallaxArmed;
+    private boolean usedParallax;
+    private float parallaxBaseline;
+    private float parallaxAngle;
+    private final float[] parallaxOrigin = new float[3];
+    private final float[] parallaxDirection = new float[3];
+    private final float[] secondRayOrigin = new float[3];
+    private final float[] secondRayDirection = new float[3];
+    private final float[] triangulatedPoint = new float[3];
+    private final float[] liveTranslation = new float[3];
     /** True when this measurement contains a point that was placed by distance, not by a surface. */
     private boolean usedProjection;
 
@@ -329,6 +364,15 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     void requestSave() {
         pendingSave = true;
+    }
+
+    /** First press starts a precise point, second press places it. */
+    void requestParallax() {
+        pendingParallax = true;
+    }
+
+    void requestCancelParallax() {
+        pendingCancelParallax = true;
     }
 
     void requestToggleUnits() {
@@ -449,6 +493,11 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
         Camera camera = frame.getCamera();
         updateTilt(camera);
+        Pose livePose = camera.getPose();
+        if (livePose != null) {
+            livePose.getTranslation(liveTranslation, 0);
+            livePose.getRotationQuaternion(cameraQuaternion, 0);
+        }
 
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
@@ -474,6 +523,26 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                 pendingTap = false;
                 toast("Hold still until the surface is found, then tap again.");
             }
+        }
+
+        if (pendingCancelParallax) {
+            pendingCancelParallax = false;
+            if (parallaxArmed) {
+                parallaxArmed = false;
+                toast("Precise point cancelled.");
+                publishHud(true);
+            }
+        }
+        if (pendingParallax) {
+            pendingParallax = false;
+            if (trackingNow) {
+                handleParallax(frame);
+            } else {
+                toast("Hold still until tracking settles, then press \u2316.");
+            }
+        }
+        if (parallaxArmed && trackingNow) {
+            updateParallaxLive(frame);
         }
 
         frames++;
@@ -508,7 +577,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             warnedSoftPoint = false;
             notifiedProjection = false;
             usedProjection = false;
+            usedParallax = false;
             warnedTooClose = false;
+            parallaxArmed = false;
             publishHud(true);
         }
         if (pendingUnits) {
@@ -551,7 +622,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             warnedSoftPoint = false;
             notifiedProjection = false;
             usedProjection = false;
+            usedParallax = false;
             warnedTooClose = false;
+            parallaxArmed = false;
             publishHud(true);
         }
         if (pendingSave) {
@@ -602,12 +675,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
 
         // A gathered median is our own position, so it cannot borrow the hit's anchor.
-        placePoint(px, py, pz, horizontal, rotation, gatherCount < 3, false);
+        placePoint(px, py, pz, horizontal, rotation, gatherCount < 3, SOURCE_HIT);
     }
 
     /** Adds the point, anchors it in the world, and tells the HUD + haptics. */
     private void placePoint(float px, float py, float pz, boolean horizontal, float[] rotation,
-                            boolean useHitAnchor, boolean projected) {
+                            boolean useHitAnchor, int source) {
         if (engine.mode() == MeasureEngine.LEVEL) {
             toast("Level mode needs no points \u2014 aim, read, then Save.");
             return;
@@ -653,17 +726,19 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
         anchors.add(anchor);
         notifyPointAdded();
-        if (!projected && engine.count() == 1 && hitDistance > 0f && hitDistance < 0.3f
+        if (source == SOURCE_HIT && engine.count() == 1 && hitDistance > 0f && hitDistance < 0.3f
                 && !warnedTooClose) {
             warnedTooClose = true;
             toast("Very close to the surface \u2014 step back a little, ARCore is steadier past 40 cm.");
         }
-        if (projected) {
+        if (source == SOURCE_PROJECTED) {
             usedProjection = true;
             if (!notifiedProjection) {
                 notifiedProjection = true;
                 toast("No surface there \u2014 placed at the distance of the point before it.");
             }
+        } else if (source == SOURCE_PARALLAX) {
+            usedParallax = true;
         } else if (hitQuality != QUALITY_PLANE && !warnedSoftPoint) {
             warnedSoftPoint = true;
             toast(hitDistance > MAX_RELIABLE_DISTANCE
@@ -881,10 +956,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
      * on top of a bottle, so without this the second tap had to fall back on a depth guess and
      * the answer was nonsense.
      */
-    private boolean projectTapOntoPlane(Frame frame, float pixelX, float pixelY,
-                                        float[] through, boolean horizontalPlane, float[] out) {
-        Camera camera = frame.getCamera();
-        Pose cameraPose = camera.getPose();
+    private boolean rayFromPixel(Frame frame, float pixelX, float pixelY,
+                                 float[] outOrigin, float[] outDirection) {
+        Pose cameraPose = frame.getCamera().getPose();
         if (cameraPose == null) {
             return false;
         }
@@ -907,8 +981,16 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         if (length < 1e-6f) {
             return false;
         }
-        Projector.rotate(cameraQuaternion, dx / length, dy / length, dz / length, rayDirection);
-        cameraPose.getTranslation(rayOrigin, 0);
+        Projector.rotate(cameraQuaternion, dx / length, dy / length, dz / length, outDirection);
+        cameraPose.getTranslation(outOrigin, 0);
+        return true;
+    }
+
+    private boolean projectTapOntoPlane(Frame frame, float pixelX, float pixelY,
+                                        float[] through, boolean horizontalPlane, float[] out) {
+        if (!rayFromPixel(frame, pixelX, pixelY, rayOrigin, rayDirection)) {
+            return false;
+        }
 
         if (horizontalPlane) {
             planeNormal[0] = 0f;
@@ -947,6 +1029,138 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     }
 
     /**
+     * First press: freeze the aim onto the spot under the ring and ask for a step sideways.
+     * Second press: intersect the two rays and place the point where they meet.
+     */
+    private void handleParallax(Frame frame) {
+        if (engine.mode() == MeasureEngine.LEVEL) {
+            toast("Level mode needs no points \u2014 aim, read, then Save.");
+            return;
+        }
+        float centreX = viewportWidth * 0.5f;
+        float centreY = viewportHeight * 0.5f;
+
+        if (!parallaxArmed) {
+            if (engine.count() >= engine.pointsAllowed()) {
+                toast("That is enough points \u2014 tap Save.");
+                notifyPointRejected();
+                return;
+            }
+            if (!rayFromPixel(frame, centreX, centreY, parallaxOrigin, parallaxDirection)) {
+                toast("Cannot read the camera aim yet \u2014 give it a second.");
+                return;
+            }
+            parallaxArmed = true;
+            parallaxBaseline = 0f;
+            parallaxAngle = 0f;
+            captureStill(frame);
+            toast("Step 30 cm to the side, keep that same spot under the ring, then press \u2316 again.");
+            publishHud(true);
+            return;
+        }
+
+        if (!rayFromPixel(frame, centreX, centreY, secondRayOrigin, secondRayDirection)) {
+            toast("Cannot read the camera aim yet \u2014 hold still a moment.");
+            return;
+        }
+        float baseline = Projector.distance3(parallaxOrigin, secondRayOrigin);
+        float angle = Projector.intersectRays(parallaxOrigin, parallaxDirection,
+                secondRayOrigin, secondRayDirection, triangulatedPoint);
+        parallaxArmed = false;
+
+        if (angle < 0f || baseline < PARALLAX_MIN_BASELINE || angle < PARALLAX_MIN_ANGLE) {
+            toast(baseline < PARALLAX_MIN_BASELINE
+                    ? "You barely moved \u2014 take a step sideways, then press \u2316 twice."
+                    : "The aim hardly turned \u2014 move further round the object and try again.");
+            notifyPointRejected();
+            publishHud(true);
+            return;
+        }
+
+        float depth = Projector.distance3(liveTranslation, triangulatedPoint);
+        if (depth < 0.05f) {
+            toast("That came out behind the camera \u2014 aim at the object, not past it.");
+            notifyPointRejected();
+            publishHud(true);
+            return;
+        }
+        // The error scales with distance squared over the baseline: this is the whole reason a
+        // wider step makes a better point.
+        float error = (depth * depth * TAP_ANGULAR_ERROR) / baseline + 0.0015f;
+        String message = String.format(Locale.US,
+                "Point placed \u00B7 \u00B1%.0f mm (moved %.0f cm, %.0f\u00B0)",
+                error * 1000f, baseline * 100f, Math.toDegrees(angle));
+        float[] rotation = {cameraQuaternion[0], cameraQuaternion[1],
+                cameraQuaternion[2], cameraQuaternion[3]};
+        placePoint(triangulatedPoint[0], triangulatedPoint[1], triangulatedPoint[2],
+                false, rotation, false, SOURCE_PARALLAX);
+        toast(message);
+        publishHud(true);
+    }
+
+    /** Live guidance while the first aim is held: how far you have moved, and the angle. */
+    private void updateParallaxLive(Frame frame) {
+        parallaxBaseline = Projector.distance3(parallaxOrigin, liveTranslation);
+        if (!rayFromPixel(frame, viewportWidth * 0.5f, viewportHeight * 0.5f,
+                secondRayOrigin, secondRayDirection)) {
+            parallaxAngle = 0f;
+            return;
+        }
+        float angle = Projector.intersectRays(parallaxOrigin, parallaxDirection,
+                secondRayOrigin, secondRayDirection, triangulatedPoint);
+        parallaxAngle = angle < 0f ? 0f : angle;
+    }
+
+    /** A small still of what the ring was on, so the spot can be found again after moving. */
+    private void captureStill(Frame frame) {
+        final Bitmap still = grabStill(frame);
+        if (still == null) {
+            return;
+        }
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onStillCaptured(still);
+            }
+        });
+    }
+
+    /** Luma-only thumbnail: greyscale is enough to recognise a spot, and it costs no colour maths. */
+    private Bitmap grabStill(Frame frame) {
+        Image image = null;
+        try {
+            image = frame.acquireCameraImage();
+            if (image == null) {
+                return null;
+            }
+            int width = image.getWidth();
+            int height = image.getHeight();
+            Image.Plane plane = image.getPlanes()[0];
+            ByteBuffer luma = plane.getBuffer();
+            int rowStride = plane.getRowStride();
+            int step = Math.max(1, Math.min(width, height) / 96);
+            int outWidth = Math.max(1, width / step);
+            int outHeight = Math.max(1, height / step);
+            int[] pixels = new int[outWidth * outHeight];
+            for (int y = 0; y < outHeight; y++) {
+                int rowStart = y * step * rowStride;
+                for (int x = 0; x < outWidth; x++) {
+                    int index = rowStart + x * step;
+                    int value = index < luma.limit() ? (luma.get(index) & 0xFF) : 0;
+                    pixels[y * outWidth + x] = 0xFF000000 | (value << 16) | (value << 8) | value;
+                }
+            }
+            return Bitmap.createBitmap(pixels, outWidth, outHeight, Bitmap.Config.ARGB_8888);
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (image != null) {
+                image.close();
+            }
+        }
+    }
+
+    /**
      * A tap on the image. Unlike the ring it aims with a finger, which is the gesture people
      * reach for first — two taps and the length is there.
      */
@@ -971,7 +1185,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             float[] previous = engine.point(engine.count() - 1);
             if (projectTapOntoPlane(frame, x, y, previous, floorMode, projectedPoint)) {
                 placePoint(projectedPoint[0], projectedPoint[1], projectedPoint[2],
-                        floorMode, cameraQuaternion, false, true);
+                        floorMode, cameraQuaternion, false, SOURCE_PROJECTED);
                 updateHitTest(frame);
                 return;
             }
@@ -989,7 +1203,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
 
         placePoint(hitTranslation[0], hitTranslation[1], hitTranslation[2], hitHorizontal,
-                hitRotation, true, false);
+                hitRotation, true, SOURCE_HIT);
         updateHitTest(frame); // give the ring its own feedback back for this frame
     }
 
@@ -1645,7 +1859,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
         String key = engine.mode() + "|" + value + "|" + engine.count() + "|"
                 + engine.complete() + "|" + hitState + "|" + engine.imperial() + "|" + trackingNow
-                + "|" + preview;
+                + "|" + preview + "|" + parallaxArmed + "|"
+                + (parallaxArmed ? (int) (parallaxBaseline * 10f) + ":" + (int) (parallaxAngle * 100f) : "");
         if (!force && key.equals(lastHudKey)) {
             return;
         }
@@ -1672,7 +1887,28 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         state.subtitle = subtitle.length() == 0
                 ? engine.modeName()
                 : engine.modeName() + " \u00B7 " + subtitle;
-        state.hint = engine.hint();
+        state.parallaxArmed = parallaxArmed;
+        if (parallaxArmed) {
+            float movedCm = parallaxBaseline * 100f;
+            float degrees = (float) Math.toDegrees(parallaxAngle);
+            if (parallaxBaseline < PARALLAX_MIN_BASELINE) {
+                state.surface = String.format(Locale.US,
+                        "moved %.0f cm \u00B7 %.0f\u00B0 \u00B7 step sideways", movedCm, degrees);
+            } else {
+                float depth = Projector.distance3(liveTranslation, triangulatedPoint);
+                float error = (depth * depth * TAP_ANGULAR_ERROR) / Math.max(parallaxBaseline, 0.01f);
+                state.surface = String.format(Locale.US,
+                        "moved %.0f cm \u00B7 %.0f\u00B0 \u00B7 about \u00B1%.0f mm",
+                        movedCm, degrees, error * 1000f + 1.5f);
+            }
+            state.hint = "Aim at the same spot, then press \u2316";
+        }
+        state.hint = state.hint == null || state.hint.length() == 0
+                ? engine.hint()
+                : state.hint;
+        if (usedParallax && engine.complete() && state.subtitle.indexOf('\u26A0') < 0) {
+            state.subtitle = state.subtitle + " \u00B7 precise points";
+        }
         state.complete = engine.complete();
         state.imperial = engine.imperial();
         state.tracking = trackingNow;

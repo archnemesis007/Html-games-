@@ -136,6 +136,53 @@ public final class Projector {
         return true;
     }
 
+    /** Dot product of two 3-vectors. */
+    public static float dot(float[] a, float[] b) {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    /** Distance between two 3-vectors. */
+    public static float distance3(float[] a, float[] b) {
+        float dx = a[0] - b[0];
+        float dy = a[1] - b[1];
+        float dz = a[2] - b[2];
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /**
+     * Triangulation: the closest approach of two rays, which is how a point found in two views
+     * becomes a distance. Writes the midpoint of the shortest connecting segment into outPoint and
+     * returns the angle between the rays in radians — or -1 when the rays are parallel, in which
+     * case there is no triangle and nothing can be said.
+     *
+     * The baseline (distance between the two origins) is known from the camera pose, so the answer
+     * is in metres without measuring how far the phone was moved.
+     */
+    public static float intersectRays(float[] originA, float[] dirA,
+                                      float[] originB, float[] dirB, float[] outPoint) {
+        float[] w = {originA[0] - originB[0], originA[1] - originB[1], originA[2] - originB[2]};
+        float b = dot(dirA, dirB);
+        float d = dot(dirA, w);
+        float e = dot(dirB, w);
+        float denom = 1f - b * b;
+        if (denom < 1e-6f) {
+            return -1f;
+        }
+        float alongA = (b * e - d) / denom;
+        float alongB = (e - b * d) / denom;
+        float[] pointA = {originA[0] + alongA * dirA[0],
+                originA[1] + alongA * dirA[1],
+                originA[2] + alongA * dirA[2]};
+        float[] pointB = {originB[0] + alongB * dirB[0],
+                originB[1] + alongB * dirB[1],
+                originB[2] + alongB * dirB[2]};
+        outPoint[0] = (pointA[0] + pointB[0]) * 0.5f;
+        outPoint[1] = (pointA[1] + pointB[1]) * 0.5f;
+        outPoint[2] = (pointA[2] + pointB[2]) * 0.5f;
+        float dot = Math.max(-1f, Math.min(1f, b));
+        return (float) Math.acos(dot);
+    }
+
     /** Rotates a vector by a unit quaternion (x, y, z, w). */
     public static void rotate(float[] q, float x, float y, float z, float[] out3) {
         float qx = q[0];

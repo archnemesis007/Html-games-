@@ -44,6 +44,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -110,6 +111,9 @@ public class MainActivity extends Activity {
     private LinearLayout cardRow;
     private Button addButton;
     private Button undoButton;
+    private Button preciseButton;
+    private ImageView stillView;
+    private int stillRotation;
     private int lastPointCount;
     private int lastModeIndex = MeasureEngine.HEIGHT;
     private boolean imperial;
@@ -156,6 +160,19 @@ public class MainActivity extends Activity {
         @Override
         public void onPointRejected() {
             buzzError();
+        }
+
+        @Override
+        public void onStillCaptured(final Bitmap still) {
+            if (stillView == null) {
+                return;
+            }
+            stillView.setImageBitmap(still);
+            stillView.setRotation(stillRotation * 90f);
+            stillView.animate().cancel();
+            stillView.setAlpha(0f);
+            stillView.setVisibility(View.VISIBLE);
+            stillView.animate().alpha(1f).setDuration(180).start();
         }
 
         @Override
@@ -762,6 +779,28 @@ public class MainActivity extends Activity {
         addParams.rightMargin = dp(24);
         buttonRow.addView(addButton, addParams);
 
+        preciseButton = roundButton("\u2316", Color.parseColor("#11202c"));
+        preciseButton.setTextColor(Color.parseColor("#7fe3ff"));
+        preciseButton.setContentDescription(
+                "Precise point: aim, press, step sideways, press again. Long press cancels.");
+        preciseButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                buzzTick();
+                renderer.requestParallax();
+            }
+        });
+        preciseButton.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                renderer.requestCancelParallax();
+                return true;
+            }
+        });
+        LinearLayout.LayoutParams preciseParams = new LinearLayout.LayoutParams(dp(58), dp(58));
+        preciseParams.rightMargin = dp(14);
+        buttonRow.addView(preciseButton, preciseParams);
+
         Button clearButton = roundButton("\u2715", Color.parseColor("#0a121b"));
         clearButton.setContentDescription("Clear this measurement. Long press also clears kept ones.");
         clearButton.setOnClickListener(new View.OnClickListener() {
@@ -788,6 +827,25 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bottomParams.gravity = Gravity.BOTTOM;
         root.addView(bottom, bottomParams);
+
+        stillView = new ImageView(this);
+        GradientDrawable stillBackground = new GradientDrawable();
+        stillBackground.setColor(Color.parseColor("#0a121b"));
+        stillBackground.setCornerRadius(dp(10));
+        stillBackground.setStroke(dp(1), Color.parseColor("#2b4256"));
+        stillView.setBackground(stillBackground);
+        stillView.setClipToOutline(true);
+        stillView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        stillView.setVisibility(View.GONE);
+        stillView.setAlpha(0f);
+        stillView.setContentDescription("Frozen view of the spot under the ring");
+        FrameLayout.LayoutParams stillParams =
+                new FrameLayout.LayoutParams(dp(76), dp(76));
+        stillParams.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+        stillParams.leftMargin = dp(10);
+        root.addView(stillView, stillParams);
+
+        stillRotation = getWindowManager().getDefaultDisplay().getRotation();
 
         return root;
     }
@@ -888,6 +946,23 @@ public class MainActivity extends Activity {
         addButtonAlpha = (!level && !full) ? 1f : 0.45f;
         if (Math.abs(addButton.getAlpha() - addButtonAlpha) > 0.02f) {
             addButton.animate().alpha(addButtonAlpha).setDuration(140).start();
+        }
+
+        // The precise-point button glows while it is waiting for the second aim, because that
+        // button is the whole instruction at that moment.
+        preciseButton.setVisibility(level || full ? View.INVISIBLE : View.VISIBLE);
+        preciseButton.setTextColor(state.parallaxArmed
+                ? Color.parseColor("#ffc46b")
+                : Color.parseColor("#7fe3ff"));
+        float preciseAlpha = state.parallaxArmed ? 1f : 0.85f;
+        if (Math.abs(preciseButton.getAlpha() - preciseAlpha) > 0.02f) {
+            preciseButton.animate().alpha(preciseAlpha).setDuration(140).start();
+        }
+        if (!state.parallaxArmed && stillView != null
+                && stillView.getVisibility() == View.VISIBLE
+                && stillView.getAlpha() > 0.05f) {
+            stillView.animate().cancel();
+            stillView.animate().alpha(0f).setDuration(220).start();
         }
     }
 
@@ -1109,7 +1184,13 @@ public class MainActivity extends Activity {
                         + " beats a fingertip for accuracy.\n\n"
                         + "4 \u00B7 Drag the screen to fine-tune the ring, long press to re-centre it.\n\n"
                         + "5 \u00B7 Save keeps the reading and leaves a faint copy on screen, so the next thing"
-                        + " can be measured without clearing.")
+                        + " can be measured without clearing.\n\n"
+                        + "\u2316 is for the awkward ones \u2014 a bottle top, a bucket rim, anything with no"
+                        + " surface to hit. Aim, press, step 30 cm to the side keeping the same spot under the"
+                        + " ring, then press again. Two views from two places make a triangle, and the camera"
+                        + " already knows how far you moved, so this is the most accurate point this app can"
+                        + " place. A small frozen still sits on the left while you move, so you can find the"
+                        + " spot again. Long press \u2316 to cancel.")
                 .setPositiveButton("Got it", null)
                 .show();
     }
