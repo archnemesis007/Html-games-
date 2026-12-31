@@ -16,7 +16,6 @@ import android.os.SystemClock;
 
 import com.google.ar.core.Anchor;
 import com.google.ar.core.Camera;
-import com.google.ar.core.CameraConfig;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.DepthPoint;
 import com.google.ar.core.Frame;
@@ -170,7 +169,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private volatile boolean pendingBeginGather;
     private volatile boolean pendingEndGather;
     private volatile boolean pendingCapture;
-    private volatile int pendingTorch = -1;
     private volatile float pendingScale = Float.NaN;
     private volatile int aimOffsetX;
     private volatile int aimOffsetY;
@@ -247,9 +245,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private final float[] screenTop = new float[2];
     private final float[] screenBottom = new float[2];
 
-    private CameraConfig plainConfig;
-    private CameraConfig torchConfig;
-
     private final float[] tiltQuaternion = new float[4];
     private long lastHudPost;
 
@@ -318,20 +313,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     void setAimOffset(int dx, int dy) {
         aimOffsetX = dx;
         aimOffsetY = dy;
-    }
-
-    /** Camera configurations chosen by the activity: plain, and one with the torch usable. */
-    void offerCameraConfigs(CameraConfig plain, CameraConfig torch) {
-        plainConfig = plain;
-        torchConfig = torch;
-    }
-
-    boolean torchAvailable() {
-        return torchConfig != null;
-    }
-
-    void requestTorch(boolean on) {
-        pendingTorch = on ? 1 : 0;
     }
 
     /** Tap-to-measure: put a point where the finger touched the image. */
@@ -497,11 +478,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             pendingSave = false;
             handleSave();
         }
-        int torch = pendingTorch;
-        if (torch >= 0) {
-            pendingTorch = -1;
-            applyTorch(torch == 1);
-        }
     }
 
     /**
@@ -522,20 +498,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         float forwardY = 2f * (qw * qx - qz * qy);
         forwardY = Math.max(-1f, Math.min(1f, forwardY));
         engine.setTilt((float) Math.toDegrees(Math.asin(forwardY)));
-    }
-
-    private void applyTorch(boolean on) {
-        Session activeSession = session;
-        CameraConfig target = on ? torchConfig : plainConfig;
-        if (activeSession == null || target == null) {
-            toast(on ? "This camera cannot hold the torch on." : "Torch is not available.");
-            return;
-        }
-        try {
-            activeSession.setCameraConfig(target);
-        } catch (RuntimeException e) {
-            toast("Could not switch the camera (" + e.getClass().getSimpleName() + ").");
-        }
     }
 
     private void handleAdd() {

@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     private final List<TextView> modeChips = new ArrayList<TextView>();
 
     private Vibrator vibrator;
+    private Config arConfig;
     private String lastValue = "";
     private String lastMode = "";
 
@@ -258,6 +259,7 @@ public class MainActivity extends Activity {
                 config.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);
             }
             session.configure(config);
+            arConfig = config;
             selectCameraConfig(session);
 
             int rotation = getDisplayRotation();
@@ -286,22 +288,16 @@ public class MainActivity extends Activity {
                 return;
             }
             CameraConfig best = null;
-            CameraConfig bestTorch = null;
             for (CameraConfig option : configs) {
                 if (best == null || pixels(option) > pixels(best)) {
                     best = option;
-                }
-                if (option.getFlashMode() == CameraConfig.FlashMode.TORCH
-                        && (bestTorch == null || pixels(option) > pixels(bestTorch))) {
-                    bestTorch = option;
                 }
             }
             if (best != null) {
                 newSession.setCameraConfig(best);
             }
-            renderer.offerCameraConfigs(best, bestTorch);
         } catch (RuntimeException e) {
-            renderer.offerCameraConfigs(null, null);
+            // Default camera configuration stays; nothing else to do.
         }
     }
 
@@ -479,14 +475,7 @@ public class MainActivity extends Activity {
         torchChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!renderer.torchAvailable()) {
-                    Toast.makeText(MainActivity.this,
-                            "This camera cannot hold the torch on.", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                torchOn = !torchOn;
-                renderer.requestTorch(torchOn);
-                styleChip(torchChip, torchOn);
+                toggleTorch(!torchOn);
             }
         });
         topBar.addView(torchChip, chipParams());
@@ -757,6 +746,31 @@ public class MainActivity extends Activity {
         aimOffsetY = dy;
         reticle.setOffset(dx, dy);
         renderer.setAimOffset(Math.round(dx), Math.round(dy));
+    }
+
+    /**
+     * The torch is a flash-mode on the session Config, not a camera-config switch: ARCore holds
+     * the LED on for us. Devices that cannot do it simply refuse the new configuration.
+     */
+    private void toggleTorch(boolean on) {
+        if (session == null || arConfig == null) {
+            Toast.makeText(this, "Start the camera first.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        arConfig.setFlashMode(on ? Config.FlashMode.TORCH : Config.FlashMode.OFF);
+        try {
+            if (!session.isSupported(arConfig)) {
+                arConfig.setFlashMode(Config.FlashMode.OFF);
+                Toast.makeText(this, "This camera cannot hold the torch on.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            session.configure(arConfig);
+            torchOn = on;
+            styleChip(torchChip, torchOn);
+        } catch (RuntimeException e) {
+            arConfig.setFlashMode(Config.FlashMode.OFF);
+            Toast.makeText(this, "Torch failed: " + e.getClass().getSimpleName(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void buzz(int millis) {

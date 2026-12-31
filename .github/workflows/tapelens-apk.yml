@@ -178,6 +178,8 @@ jobs:
               off, methods = members(off)
               return utf8, methods
 
+          print('::notice title=classes with Flash::' + ' '.join(
+              n.split('/')[-1] for n in names if 'Flash' in n.split('/')[-1])[:300])
           print('::notice title=classes with Hit::' + ' '.join(
               n.split('/')[-1] for n in names if 'Hit' in n.split('/')[-1])[:400])
 
@@ -185,8 +187,7 @@ jobs:
               ('com/google/ar/core/HitResult.class', ('',)),
               ('com/google/ar/core/Camera.class', ('getProjectionMatrix', 'getViewMatrix', 'getTrackingState')),
               ('com/google/ar/core/Pose.class', ('getTranslation', 'getRotationQuaternion')),
-              ('com/google/ar/core/Config.class', ('setPlaneFindingMode', 'setDepthMode', 'setFocusMode',
-                                                    'setUpdateMode', 'setLightEstimationMode')),
+              ('com/google/ar/core/Config.class', ('*',)),
               ('com/google/ar/core/Plane.class', ('isPoseInPolygon',)),
               ('com/google/ar/core/Point.class', ('getOrientationMode',)),
               ('com/google/ar/core/Anchor.class', ('getPose', 'detach', 'getTrackingState')),
@@ -196,7 +197,7 @@ jobs:
                                                      'getSupportedCameraConfigs', 'setCameraConfig',
                                                      'getCameraConfig')),
               ('com/google/ar/core/CameraConfigFilter.class', ('setTargetFps', 'setDepthSensorUsage')),
-              ('com/google/ar/core/CameraConfig.class', ('getImageSize', 'getFlashMode')),
+              ('com/google/ar/core/CameraConfig.class', ('*',)),
               ('com/google/ar/core/Camera.class', ('getPose',)),
           ]:
               if cls not in names:
@@ -204,7 +205,7 @@ jobs:
                   continue
               _utf8, methods = parse(jar.read(cls))
               for name, desc in methods:
-                  if any(name.startswith(w) for w in wanted):
+                  if '*' in wanted or any(name.startswith(w) for w in wanted):
                       print('::notice title=%s::%s%s' % (cls.split('/')[-1], name, desc))
           PYDIAG
 
