@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v6/app-release.apk>
-(`sha256 66a29d7d…a281b963`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v7/app-release.apk>
+(`sha256 b4cc8960…a950153d`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -51,6 +51,32 @@ Metric ⇄ imperial from the top-left chip (cm / m / m² / m³ / ° or ft·in / 
 Both paths end in the same place: hit test → anchor → the same maths, the same floor rules, the
 same undo.
 
+## What the ring is telling you
+
+The status pill always has two lines: what to do, then **what the ring is actually on**.
+
+| Line | Meaning |
+|---|---|
+| `flat surface · 2.3 m` | a tracked plane in good range — trust it |
+| `flat surface · 6.1 m · far, expect several cm` | a plane, but past 5 m |
+| `depth only · 4.1 m · rough` | no plane here, only a depth estimate |
+| `camera estimate · rough` | a bare feature point |
+| `no surface under the ring` | nothing to measure there |
+
+Ring colour follows the same idea:
+
+| Colour | Meaning |
+|---|---|
+| **green**, full ring | tracked plane, sane range |
+| **pale blue**, thin ring | a hit exists, but it is rough (depth-only, or far away) |
+| **amber** | a wall, where this mode needs the floor first |
+| faint white | no surface at all |
+
+Hit selection ranks a tracked plane above a depth estimate above a bare feature point, because
+depth points are re-estimated every frame and are not part of ARCore's world map — that is exactly why a
+marker placed on one slides off the object as the phone moves. Points are anchored with the hit's
+own anchor, so they stay glued to what you measured.
+
 ## What it remembers, and what it warns you about
 
 - **Remembered between launches:** mode, metric/imperial, calibration factor.
@@ -58,6 +84,8 @@ same undo.
   covers door, window and ceiling without clearing anything.
 - **Asks before losing work:** switching mode with points placed shows a confirmation; re-tapping
   the mode you are already in does nothing rather than wiping the measurement.
+- **Refuses nonsense:** two taps within 2 cm of each other are rejected, and a finished length under
+  5 cm is flagged on the card ("points only 4.3 cm apart — aim at a flat surface and try again").
 - **Never shows a fake result:** the live value is muted and has no Save/Photo until the point is
   actually placed. Level mode hides ＋ and ↶, which have nothing to do there.
 
