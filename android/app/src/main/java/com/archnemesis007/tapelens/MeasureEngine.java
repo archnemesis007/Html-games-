@@ -476,8 +476,8 @@ public final class MeasureEngine {
         }
         switch (mode) {
             case HEIGHT:
-                if (n == 0) return "Tap the floor between the feet";
-                if (n == 1) return "Now tap the top of the head";
+                if (n == 0) return "Tap the floor at the base of the object";
+                if (n == 1) return "Now tap the top of it \u2014 no surface needed";
                 return "Hold still \u2014 tap Save to keep it";
             case DISTANCE:
             case DIAMETER:
@@ -485,8 +485,8 @@ public final class MeasureEngine {
                         ? "Tap one edge of the round thing"
                         : "Tap the first point";
                 if (n == 1) return mode == DIAMETER
-                        ? "Now tap the opposite edge"
-                        : "Now tap the second point";
+                        ? "Now the opposite edge \u2014 no surface needed"
+                        : "Now the second point \u2014 no surface needed";
                 return "Hold still \u2014 tap Save to keep it";
             case PATH:
                 if (n == 0) return "Tap the start of the line";

@@ -225,6 +225,19 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     /** The winning hit of the last sample, so its own anchor can be used while it is valid. */
     private HitResult bestHitResult;
     private boolean warnedSoftPoint;
+    private boolean notifiedProjection;
+    private boolean warnedTooClose;
+    /** True when this measurement contains a point that was placed by distance, not by a surface. */
+    private boolean usedProjection;
+
+    private final float[] inverseProjection = new float[16];
+    private final float[] rayNear = new float[3];
+    private final float[] rayFar = new float[3];
+    private final float[] rayOrigin = new float[3];
+    private final float[] rayDirection = new float[3];
+    private final float[] planeNormal = new float[3];
+    private final float[] cameraQuaternion = new float[4];
+    private final float[] projectedPoint = new float[3];
 
     private final float[] hitTranslation = new float[3];
     private final float[] hitRotation = new float[4];
@@ -493,6 +506,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             engine.setMode(mode);
             detachAnchors();
             warnedSoftPoint = false;
+            notifiedProjection = false;
+            usedProjection = false;
+            warnedTooClose = false;
             publishHud(true);
         }
         if (pendingUnits) {
@@ -533,6 +549,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             engine.clear();
             detachAnchors();
             warnedSoftPoint = false;
+            notifiedProjection = false;
+            usedProjection = false;
+            warnedTooClose = false;
             publishHud(true);
         }
         if (pendingSave) {
@@ -583,12 +602,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
 
         // A gathered median is our own position, so it cannot borrow the hit's anchor.
-        placePoint(px, py, pz, horizontal, rotation, gatherCount < 3);
+        placePoint(px, py, pz, horizontal, rotation, gatherCount < 3, false);
     }
 
     /** Adds the point, anchors it in the world, and tells the HUD + haptics. */
     private void placePoint(float px, float py, float pz, boolean horizontal, float[] rotation,
-                            boolean useHitAnchor) {
+                            boolean useHitAnchor, boolean projected) {
         if (engine.mode() == MeasureEngine.LEVEL) {
             toast("Level mode needs no points \u2014 aim, read, then Save.");
             return;
@@ -634,7 +653,18 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
         anchors.add(anchor);
         notifyPointAdded();
-        if (hitQuality != QUALITY_PLANE && !warnedSoftPoint) {
+        if (!projected && engine.count() == 1 && hitDistance > 0f && hitDistance < 0.3f
+                && !warnedTooClose) {
+            warnedTooClose = true;
+            toast("Very close to the surface \u2014 step back a little, ARCore is steadier past 40 cm.");
+        }
+        if (projected) {
+            usedProjection = true;
+            if (!notifiedProjection) {
+                notifiedProjection = true;
+                toast("No surface there \u2014 placed at the distance of the point before it.");
+            }
+        } else if (hitQuality != QUALITY_PLANE && !warnedSoftPoint) {
             warnedSoftPoint = true;
             toast(hitDistance > MAX_RELIABLE_DISTANCE
                     ? "Far away and depth-only \u2014 expect several cm of error at this range."
@@ -776,7 +806,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                         rotationQuaternion[0], rotationQuaternion[1],
                         rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
 
-                boolean usable = !wantsFloor || horizontal;
+                // A floor has to be an actual tracked plane. A depth estimate has no real
+                // orientation, and if it is wrong it poisons everything measured from it.
+                boolean usable = !wantsFloor || (horizontal && quality == QUALITY_PLANE);
                 if (!usable) {
                     // Keep one wall hit so the ring can turn amber and explain itself.
                     if (!haveFallback) {
@@ -841,6 +873,80 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     }
 
     /**
+     * Turns a tap pixel into a world point without needing a surface there: the tap ray is
+     * intersected with a plane through {@code through}, oriented vertically (facing the camera)
+     * or horizontally for floor modes.
+     *
+     * This is what makes a bottle's height measurable at all. There is nothing for ARCore to hit
+     * on top of a bottle, so without this the second tap had to fall back on a depth guess and
+     * the answer was nonsense.
+     */
+    private boolean projectTapOntoPlane(Frame frame, float pixelX, float pixelY,
+                                        float[] through, boolean horizontalPlane, float[] out) {
+        Camera camera = frame.getCamera();
+        Pose cameraPose = camera.getPose();
+        if (cameraPose == null) {
+            return false;
+        }
+        if (!Projector.invert(inverseProjection, projectionMatrix)) {
+            return false;
+        }
+
+        float ndcX = pixelX / viewportWidth * 2f - 1f;
+        float ndcY = 1f - pixelY / viewportHeight * 2f;
+        if (!Projector.unproject(inverseProjection, ndcX, ndcY, -1f, rayNear)
+                || !Projector.unproject(inverseProjection, ndcX, ndcY, 1f, rayFar)) {
+            return false;
+        }
+
+        cameraPose.getRotationQuaternion(cameraQuaternion, 0);
+        float dx = rayFar[0] - rayNear[0];
+        float dy = rayFar[1] - rayNear[1];
+        float dz = rayFar[2] - rayNear[2];
+        float length = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (length < 1e-6f) {
+            return false;
+        }
+        Projector.rotate(cameraQuaternion, dx / length, dy / length, dz / length, rayDirection);
+        cameraPose.getTranslation(rayOrigin, 0);
+
+        if (horizontalPlane) {
+            planeNormal[0] = 0f;
+            planeNormal[1] = 1f;
+            planeNormal[2] = 0f;
+        } else {
+            // A vertical plane square to the camera's line of sight.
+            float[] forward = new float[3];
+            Projector.rotate(cameraQuaternion, 0f, 0f, -1f, forward);
+            float horizontal = (float) Math.sqrt(forward[0] * forward[0] + forward[2] * forward[2]);
+            if (horizontal < 1e-3f) {
+                return false;
+            }
+            planeNormal[0] = forward[0] / horizontal;
+            planeNormal[1] = 0f;
+            planeNormal[2] = forward[2] / horizontal;
+        }
+
+        float denom = planeNormal[0] * rayDirection[0]
+                + planeNormal[1] * rayDirection[1]
+                + planeNormal[2] * rayDirection[2];
+        if (Math.abs(denom) < 1e-4f) {
+            return false;
+        }
+        float numer = planeNormal[0] * (through[0] - rayOrigin[0])
+                + planeNormal[1] * (through[1] - rayOrigin[1])
+                + planeNormal[2] * (through[2] - rayOrigin[2]);
+        float t = numer / denom;
+        if (t <= 0.05f || t > 20f) {
+            return false;
+        }
+        out[0] = rayOrigin[0] + t * rayDirection[0];
+        out[1] = rayOrigin[1] + t * rayDirection[1];
+        out[2] = rayOrigin[2] + t * rayDirection[2];
+        return true;
+    }
+
+    /**
      * A tap on the image. Unlike the ring it aims with a finger, which is the gesture people
      * reach for first — two taps and the length is there.
      */
@@ -854,18 +960,36 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         float y = clamp(tapPixelY, 1f, viewportHeight - 1f);
         boolean wantsFloor = engine.wantsFloorNow();
 
-        if (!sampleHit(frame, x, y, wantsFloor)) {
+        boolean foundSurface = sampleHit(frame, x, y, wantsFloor);
+        boolean onPlane = foundSurface && hitQuality == QUALITY_PLANE;
+
+        if (!onPlane && engine.count() > 0) {
+            // Nothing solid where the finger is (the top of a bottle, the rim of a box). Place the
+            // point at the distance of the point already measured instead of guessing.
+            boolean floorMode = engine.mode() == MeasureEngine.AREA
+                    || engine.mode() == MeasureEngine.PERIMETER;
+            float[] previous = engine.point(engine.count() - 1);
+            if (projectTapOntoPlane(frame, x, y, previous, floorMode, projectedPoint)) {
+                placePoint(projectedPoint[0], projectedPoint[1], projectedPoint[2],
+                        floorMode, cameraQuaternion, false, true);
+                updateHitTest(frame);
+                return;
+            }
+        }
+
+        if (!foundSurface) {
             toast("No surface there \u2014 tap on the floor, a table or a wall.");
             updateHitTest(frame);
             return;
         }
         if (wantsFloor && !hitHorizontal) {
-            toast("That is a wall. Tap the floor by their feet first.");
+            toast("That is a wall. Tap the floor at the base of the object first.");
             updateHitTest(frame);
             return;
         }
 
-        placePoint(hitTranslation[0], hitTranslation[1], hitTranslation[2], hitHorizontal, hitRotation, true);
+        placePoint(hitTranslation[0], hitTranslation[1], hitTranslation[2], hitHorizontal,
+                hitRotation, true, false);
         updateHitTest(frame); // give the ring its own feedback back for this frame
     }
 
@@ -1542,6 +1666,9 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         state.ghostCount = ghosts.size();
         state.pointsAllowed = engine.pointsAllowed();
         String subtitle = subtitleWithSuspicion();
+        if (usedProjection && engine.complete() && subtitle.indexOf('\u26A0') < 0) {
+            subtitle = subtitle + " \u00B7 one point placed by distance";
+        }
         state.subtitle = subtitle.length() == 0
                 ? engine.modeName()
                 : engine.modeName() + " \u00B7 " + subtitle;

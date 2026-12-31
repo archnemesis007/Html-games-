@@ -67,6 +67,89 @@ public final class Projector {
         return true;
     }
 
+    /**
+     * Inverts a 4x4 column-major matrix (Gauss-Jordan with partial pivoting).
+     * Returns false if the matrix is singular.
+     */
+    public static boolean invert(float[] out, float[] m) {
+        double[][] a = new double[4][8];
+        for (int row = 0; row < 4; row++) {
+            for (int col = 0; col < 4; col++) {
+                a[row][col] = m[col * 4 + row];
+            }
+            a[row][row + 4] = 1.0;
+        }
+        for (int col = 0; col < 4; col++) {
+            int pivot = col;
+            for (int row = col + 1; row < 4; row++) {
+                if (Math.abs(a[row][col]) > Math.abs(a[pivot][col])) {
+                    pivot = row;
+                }
+            }
+            if (Math.abs(a[pivot][col]) < 1e-9) {
+                return false;
+            }
+            if (pivot != col) {
+                double[] swap = a[pivot];
+                a[pivot] = a[col];
+                a[col] = swap;
+            }
+            double divisor = a[col][col];
+            for (int c = 0; c < 8; c++) {
+                a[col][c] /= divisor;
+            }
+            for (int row = 0; row < 4; row++) {
+                if (row == col) {
+                    continue;
+                }
+                double factor = a[row][col];
+                if (factor == 0.0) {
+                    continue;
+                }
+                for (int c = 0; c < 8; c++) {
+                    a[row][c] -= factor * a[col][c];
+                }
+            }
+        }
+        for (int row = 0; row < 4; row++) {
+            for (int col = 0; col < 4; col++) {
+                out[col * 4 + row] = (float) a[row][col + 4];
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Takes a point in clip space (ndcX, ndcY, ndcZ, w = 1) through an inverse projection and
+     * writes camera-space x, y, z. This is how a tap pixel becomes a ray.
+     */
+    public static boolean unproject(float[] inverse, float ndcX, float ndcY, float ndcZ,
+                                    float[] out3) {
+        float[] v = new float[4];
+        transform(v, inverse, ndcX, ndcY, ndcZ);
+        if (Math.abs(v[3]) < 1e-9f) {
+            return false;
+        }
+        out3[0] = v[0] / v[3];
+        out3[1] = v[1] / v[3];
+        out3[2] = v[2] / v[3];
+        return true;
+    }
+
+    /** Rotates a vector by a unit quaternion (x, y, z, w). */
+    public static void rotate(float[] q, float x, float y, float z, float[] out3) {
+        float qx = q[0];
+        float qy = q[1];
+        float qz = q[2];
+        float qw = q[3];
+        float tx = 2f * (qy * z - qz * y);
+        float ty = 2f * (qz * x - qx * z);
+        float tz = 2f * (qx * y - qy * x);
+        out3[0] = x + qw * tx + (qy * tz - qz * ty);
+        out3[1] = y + qw * ty + (qz * tx - qx * tz);
+        out3[2] = z + qw * tz + (qx * ty - qy * tx);
+    }
+
     /** Rotates (0, 1, 0) by the quaternion and returns the resulting Y — used to spot floors. */
     public static float upAxisY(float qx, float qy, float qz, float qw) {
         // v' = q * v * q^-1 for v = (0,1,0); only the Y component is needed.

@@ -1102,10 +1102,13 @@ public class MainActivity extends Activity {
                 .setTitle("How to use")
                 .setMessage("1 \u00B7 Tap the surface \u2014 a point lands exactly there. Tap a second spot and"
                         + " the length appears.\n\n"
-                        + "2 \u00B7 Or hold \uFF0B under the ring: the last second of hits is averaged, which"
+                        + "2 \u00B7 A bottle top, a box lid, a door frame \u2014 there is nothing up there for"
+                        + " the camera to hit, so that point is placed at the distance of the point before it."
+                        + " Tap the base first, then the top, and the height comes out right.\n\n"
+                        + "3 \u00B7 Or hold \uFF0B under the ring: the last second of hits is averaged, which"
                         + " beats a fingertip for accuracy.\n\n"
-                        + "3 \u00B7 Drag the screen to fine-tune the ring, long press to re-centre it.\n\n"
-                        + "4 \u00B7 Save keeps the reading and leaves a faint copy on screen, so the next thing"
+                        + "4 \u00B7 Drag the screen to fine-tune the ring, long press to re-centre it.\n\n"
+                        + "5 \u00B7 Save keeps the reading and leaves a faint copy on screen, so the next thing"
                         + " can be measured without clearing.")
                 .setPositiveButton("Got it", null)
                 .show();
