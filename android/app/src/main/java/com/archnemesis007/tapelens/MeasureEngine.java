@@ -291,18 +291,38 @@ public final class MeasureEngine {
         if (mode == LEVEL) {
             return tilt;
         }
-        float raw = valueOf(mode, points);
-        if (mode == ANGLE) {
-            return raw;
+        return applyScale(mode, valueOf(mode, points));
+    }
+
+    /** Area scales squared, volume cubed, lengths linearly, angles not at all. */
+    private float applyScale(int whichMode, float raw) {
+        switch (whichMode) {
+            case ANGLE:
+            case LEVEL:
+                return raw;
+            case AREA:
+                return raw * scale * scale;
+            case VOLUME:
+                return raw * scale * scale * scale;
+            default:
+                return raw * scale;
         }
-        if (mode == AREA) {
-            return raw * scale * scale;
+    }
+
+    /**
+     * The number the readout would show if the point under the ring were placed now. This is
+     * what makes aiming feel live: the value moves while you move, before you commit.
+     */
+    public String previewFormatted(float x, float y, float z) {
+        if (mode == LEVEL || points.isEmpty() || complete()) {
+            return "";
         }
-        if (mode == VOLUME) {
-            return raw * scale * scale * scale;
+        List<float[]> candidate = new ArrayList<float[]>(points);
+        candidate.add(new float[]{x, y, z});
+        if (candidate.size() < minimumPoints()) {
+            return "";
         }
-        // Every length — height, distance, path, perimeter, diameter — gets the same factor.
-        return raw * scale;
+        return format(mode, applyScale(mode, valueOf(mode, candidate)), imperial);
     }
 
     public static float valueOf(int mode, List<float[]> pts) {

@@ -64,6 +64,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     static final class HudState {
         String modeName = "";
         String value = "";
+        /** What the value would be if the point under the ring were placed now. */
+        String preview = "";
         String subtitle = "";
         String hint = "";
         boolean complete;
@@ -151,12 +153,19 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     private static final int SOLID_FLOATS_PER_VERTEX = 7; // xyz + rgba
     private static final int LABEL_FLOATS_PER_VERTEX = 5; // xyz + uv
-    private static final int MAX_SOLID_VERTICES = 2048;
+    // Six kept measurements plus a live one of 16 points still fits: each point is a marker
+    // (12 vertices) and each segment a line (12). Dropping geometry here would silently eat
+    // the *live* measurement, so the budget is generous.
+    private static final int MAX_SOLID_VERTICES = 8192;
 
     private final Listener listener;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final MeasureEngine engine = new MeasureEngine();
     private final List<Anchor> anchors = new ArrayList<Anchor>();
+    /** Measurements kept on screen after Save, drawn faint so the room can be measured in one go. */
+    private final List<List<float[]>> ghosts = new ArrayList<List<float[]>>();
+    private static final int MAX_GHOSTS = 6;
+    private volatile boolean pendingClearGhosts;
 
     private volatile Session session;
     private volatile int displayRotation;
@@ -188,6 +197,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private volatile boolean pendingClear;
     private volatile boolean pendingSave;
     private volatile boolean pendingUnits;
+    private volatile int pendingImperial = -1;
     private volatile int pendingMode = -1;
 
     private final float[] hitTranslation = new float[3];
@@ -286,6 +296,11 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         pendingUnits = true;
     }
 
+    /** Restores the saved unit preference without a round trip through toggle. */
+    void requestSetImperial(boolean imperial) {
+        pendingImperial = imperial ? 1 : 0;
+    }
+
     void requestMode(int mode) {
         pendingMode = mode;
     }
@@ -302,6 +317,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     void requestCapture() {
         pendingCapture = true;
+    }
+
+    void requestClearGhosts() {
+        pendingClearGhosts = true;
     }
 
     /** Device calibration: lengths are multiplied by this before they are shown. */
@@ -453,6 +472,14 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             engine.toggleImperial();
             publishHud(true);
         }
+        int imperialRequest = pendingImperial;
+        if (imperialRequest >= 0) {
+            pendingImperial = -1;
+            if (engine.imperial() != (imperialRequest == 1)) {
+                engine.toggleImperial();
+                publishHud(true);
+            }
+        }
         if (pendingAdd) {
             pendingAdd = false;
             handleAdd();
@@ -466,6 +493,11 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                     anchor.detach();
                 }
             }
+            publishHud(true);
+        }
+        if (pendingClearGhosts) {
+            pendingClearGhosts = false;
+            ghosts.clear();
             publishHud(true);
         }
         if (pendingClear) {
@@ -569,6 +601,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             toast("Not enough points yet.");
             return;
         }
+        pinCurrent();
         final String modeName = engine.modeName();
         final String valueText = engine.formatted();
         final long stamp = System.currentTimeMillis();
@@ -581,6 +614,23 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         engine.clear();
         detachAnchors();
         publishHud(true);
+    }
+
+    /** Keeps a faint copy of the measurement on screen so the next one can be measured against it. */
+    private void pinCurrent() {
+        int count = engine.count();
+        if (count < 2) {
+            return;
+        }
+        List<float[]> copy = new ArrayList<float[]>(count);
+        for (int i = 0; i < count; i++) {
+            float[] p = engine.point(i);
+            copy.add(new float[]{p[0], p[1], p[2]});
+        }
+        ghosts.add(copy);
+        while (ghosts.size() > MAX_GHOSTS) {
+            ghosts.remove(0);
+        }
     }
 
     private void detachAnchors() {
@@ -784,7 +834,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     private void drawOverlay() {
         int count = engine.count();
+        solidVertices.clear();
+        drawGhosts();
         if (count == 0) {
+            drawSolidVertices();
             return;
         }
 
@@ -800,8 +853,6 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                     viewportWidth, viewportHeight, screen[i], ndcZ);
             depth[i] = ndcZ[0];
         }
-
-        solidVertices.clear();
 
         for (int i = 0; i < count; i++) {
             if (visible[i]) {
@@ -880,6 +931,41 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
     }
 
+    /** Faint lines + dots for each measurement kept with Save. No labels: they would pile up. */
+    private void drawGhosts() {
+        if (ghosts.isEmpty()) {
+            return;
+        }
+        for (int g = 0; g < ghosts.size(); g++) {
+            List<float[]> pts = ghosts.get(g);
+            int n = pts.size();
+            if (n < 2) {
+                continue;
+            }
+            float[][] screen = new float[n][2];
+            float[] depth = new float[n];
+            boolean[] visible = new boolean[n];
+            for (int i = 0; i < n; i++) {
+                float[] p = pts.get(i);
+                visible[i] = Projector.project(modelViewProjection, p[0], p[1], p[2],
+                        viewportWidth, viewportHeight, screen[i], ndcZ);
+                depth[i] = ndcZ[0];
+            }
+            for (int i = 1; i < n; i++) {
+                if (visible[i - 1] && visible[i]) {
+                    addLine(screen[i - 1], depth[i - 1], screen[i], depth[i],
+                            viewportWidth, viewportHeight, 3f, 0.72f, 0.86f, 1f, 0.30f);
+                }
+            }
+            for (int i = 0; i < n; i++) {
+                if (visible[i]) {
+                    addMarker(screen[i][0], screen[i][1], depth[i],
+                            viewportWidth, viewportHeight, i == 0, 0.42f);
+                }
+            }
+        }
+    }
+
     /** Draws the twelve edges of the box through the tapped corners. */
     private void drawBoxVolume() {
         int count = engine.count();
@@ -948,6 +1034,11 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     }
 
     private void addMarker(float x, float y, float z, float width, float height, boolean first) {
+        addMarker(x, y, z, width, height, first, 1f);
+    }
+
+    private void addMarker(float x, float y, float z, float width, float height, boolean first,
+                           float alpha) {
         float size = 7f;
         float red = first ? 0.30f : 1f;
         float green = first ? 0.88f : 1f;
@@ -958,7 +1049,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                 width, height, 0f, 0f, 0f, 0.55f);
         addQuad(x - size, y - size, z, x + size, y - size, z,
                 x + size, y + size, z, x - size, y + size, z,
-                width, height, red, green, blue, 1f);
+                width, height, red, green, blue, alpha);
     }
 
     private void addLine(float[] a, float aZ, float[] b, float bZ, float width, float height,
@@ -1258,8 +1349,14 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     private void publishHud(boolean force) {
         String value = engine.complete() ? engine.formatted() : "";
+        String preview = "";
+        if (!engine.complete() && hitValid && engine.count() > 0) {
+            preview = engine.previewFormatted(
+                    hitTranslation[0], hitTranslation[1], hitTranslation[2]);
+        }
         String key = engine.mode() + "|" + value + "|" + engine.count() + "|"
-                + engine.complete() + "|" + hitState + "|" + engine.imperial() + "|" + trackingNow;
+                + engine.complete() + "|" + hitState + "|" + engine.imperial() + "|" + trackingNow
+                + "|" + preview;
         if (!force && key.equals(lastHudKey)) {
             return;
         }
@@ -1275,6 +1372,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         final HudState state = new HudState();
         state.modeName = engine.modeName();
         state.value = value;
+        state.preview = preview;
         state.subtitle = engine.subtitle();
         state.hint = engine.hint();
         state.complete = engine.complete();

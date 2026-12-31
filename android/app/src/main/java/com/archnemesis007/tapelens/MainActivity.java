@@ -69,6 +69,8 @@ public class MainActivity extends Activity {
     private static final String PREF_HISTORY = "history";
     private static final String PREF_SCALE = "scale";
     private static final String PREF_TIP = "tipShown";
+    private static final String PREF_MODE = "mode";
+    private static final String PREF_IMPERIAL = "imperial";
     /** How far the aim point may be dragged from the centre, in dp. */
     private static final float AIM_LIMIT_DP = 90f;
 
@@ -93,7 +95,12 @@ public class MainActivity extends Activity {
     private TextView valueView;
     private TextView subtitleView;
     private LinearLayout resultCard;
+    private LinearLayout cardRow;
     private Button addButton;
+    private Button undoButton;
+    private int lastPointCount;
+    private int lastModeIndex = MeasureEngine.HEIGHT;
+    private boolean imperial;
     private Button saveButton;
     private final List<TextView> modeChips = new ArrayList<TextView>();
 
@@ -158,8 +165,16 @@ public class MainActivity extends Activity {
 
         setContentView(buildUi());
 
-        // Re-apply the stored calibration before the first frame is drawn.
+        // Everything the app is supposed to remember: correction, mode, units.
         renderer.requestSetScale(prefs().getFloat(PREF_SCALE, 1f));
+        int savedMode = prefs().getInt(PREF_MODE, MeasureEngine.HEIGHT);
+        if (savedMode < 0 || savedMode >= MeasureEngine.MODE_NAMES.length) {
+            savedMode = MeasureEngine.HEIGHT;
+        }
+        renderer.requestMode(savedMode);
+        renderer.requestSetImperial(prefs().getBoolean(PREF_IMPERIAL, false));
+        syncModeChips(savedMode);
+        lastModeIndex = savedMode;
 
         if (!prefs().getBoolean(PREF_TIP, false)) {
             prefs().edit().putBoolean(PREF_TIP, true).apply();
@@ -464,15 +479,19 @@ public class MainActivity extends Activity {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
         unitsChip = chip("cm", false);
+        unitsChip.setContentDescription("Switch between metric and imperial");
         unitsChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                imperial = !imperial;
+                prefs().edit().putBoolean(PREF_IMPERIAL, imperial).apply();
                 renderer.requestToggleUnits();
             }
         });
         topBar.addView(unitsChip);
 
         torchChip = chip("Torch", false);
+        torchChip.setContentDescription("Turn the camera light on or off");
         torchChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -482,6 +501,7 @@ public class MainActivity extends Activity {
         topBar.addView(torchChip, chipParams());
 
         gridChip = chip("Grid", false);
+        gridChip.setContentDescription("Show or hide the 3 by 3 grid");
         gridChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -493,6 +513,7 @@ public class MainActivity extends Activity {
         topBar.addView(gridChip, chipParams());
 
         TextView historyChip = chip("\u2261", false);
+        historyChip.setContentDescription("Saved measurements");
         historyChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -502,6 +523,7 @@ public class MainActivity extends Activity {
         topBar.addView(historyChip, chipParams());
 
         TextView calibrateChip = chip("\u2699", false);
+        calibrateChip.setContentDescription("Calibrate the measurements");
         calibrateChip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -524,8 +546,11 @@ public class MainActivity extends Activity {
             view.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    renderer.requestMode(index);
-                    syncModeChips(index);
+                    if (index != lastModeIndex && lastPointCount > 0) {
+                        confirmModeChange(index);
+                    } else {
+                        switchMode(index);
+                    }
                 }
             });
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -597,6 +622,7 @@ public class MainActivity extends Activity {
         saveButton.setText("Save");
         saveButton.setTextSize(14f);
         saveButton.setAllCaps(false);
+        saveButton.setContentDescription("Save this measurement");
         saveButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -608,6 +634,7 @@ public class MainActivity extends Activity {
         photoButton.setText("Photo");
         photoButton.setTextSize(14f);
         photoButton.setAllCaps(false);
+        photoButton.setContentDescription("Save a photo of this view");
         photoButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -615,7 +642,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        LinearLayout cardRow = new LinearLayout(this);
+        cardRow = new LinearLayout(this);
         cardRow.setOrientation(LinearLayout.HORIZONTAL);
         cardRow.setGravity(Gravity.CENTER);
         cardRow.addView(saveButton);
@@ -639,7 +666,8 @@ public class MainActivity extends Activity {
         buttonRow.setGravity(Gravity.CENTER_VERTICAL);
         buttonRow.setPadding(0, 0, 0, 0);
 
-        Button undoButton = roundButton("\u21B6", Color.parseColor("#0a121b"));
+        undoButton = roundButton("\u21B6", Color.parseColor("#0a121b"));
+        undoButton.setContentDescription("Undo last point");
         undoButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -650,6 +678,7 @@ public class MainActivity extends Activity {
 
         addButton = new Button(this);
         addButton.setText("\uFF0B");
+        addButton.setContentDescription("Place a point at the ring. Hold to settle.");
         addButton.setTextSize(30f);
         addButton.setTextColor(Color.parseColor("#04121a"));
         addButton.setBackground(circle(Color.parseColor("#4ce0ff")));
@@ -683,10 +712,21 @@ public class MainActivity extends Activity {
         buttonRow.addView(addButton, addParams);
 
         Button clearButton = roundButton("\u2715", Color.parseColor("#0a121b"));
+        clearButton.setContentDescription("Clear this measurement. Long press also clears kept ones.");
         clearButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 renderer.requestClear();
+            }
+        });
+        clearButton.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                renderer.requestClearGhosts();
+                renderer.requestClear();
+                Toast.makeText(MainActivity.this, "Cleared, including kept measurements.",
+                        Toast.LENGTH_SHORT).show();
+                return true;
             }
         });
         buttonRow.addView(clearButton, new LinearLayout.LayoutParams(dp(58), dp(58)));
@@ -728,16 +768,64 @@ public class MainActivity extends Activity {
         reticle.setState(state.hitState);
         unitsChip.setText(state.imperial ? "ft/in" : "cm");
 
-        if (state.complete && state.value.length() > 0) {
+        lastPointCount = state.pointCount;
+        lastModeIndex = state.modeIndex;
+        imperial = state.imperial;
+
+        boolean complete = state.complete && state.value.length() > 0;
+        boolean previewing = !complete && state.preview.length() > 0;
+
+        if (complete) {
             valueView.setText("\u2248 " + state.value);
+            valueView.setAlpha(1f);
             subtitleView.setText(state.subtitle);
+            cardRow.setVisibility(View.VISIBLE);
             resultCard.setVisibility(View.VISIBLE);
             lastValue = state.value;
             lastMode = state.modeName;
+        } else if (previewing) {
+            // The value moves while you move, but it is muted and has no Save: never looks final.
+            valueView.setText("\u2248 " + state.preview);
+            valueView.setAlpha(0.5f);
+            subtitleView.setText("live \u2014 place the point to keep it");
+            cardRow.setVisibility(View.GONE);
+            resultCard.setVisibility(View.VISIBLE);
+            lastValue = "";
         } else {
             resultCard.setVisibility(View.GONE);
             lastValue = "";
         }
+
+        // Level mode needs no points, so the point buttons would be dead weight there.
+        boolean level = state.modeIndex == MeasureEngine.LEVEL;
+        addButton.setVisibility(level ? View.INVISIBLE : View.VISIBLE);
+        undoButton.setVisibility(level ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    private void switchMode(int index) {
+        // Re-tapping the mode you are already in should not wipe the points you placed.
+        if (index == lastModeIndex) {
+            return;
+        }
+        prefs().edit().putInt(PREF_MODE, index).apply();
+        renderer.requestMode(index);
+        syncModeChips(index);
+        lastModeIndex = index;
+    }
+
+    /** Switching mode throws the placed points away — never do that silently. */
+    private void confirmModeChange(final int index) {
+        new AlertDialog.Builder(this)
+                .setTitle("Switch to " + MeasureEngine.MODE_NAMES[index] + "?")
+                .setMessage("The points you have already placed will be discarded.")
+                .setPositiveButton("Switch", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        switchMode(index);
+                    }
+                })
+                .setNegativeButton("Keep measuring", null)
+                .show();
     }
 
     /* ------------------------- aim, feel, calibration ------------------------- */
