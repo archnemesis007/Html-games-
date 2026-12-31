@@ -144,8 +144,9 @@ tools/make-icons.py   regenerates the icons (stdlib only)
 | 5 Chrome hand-off | **Removed.** It was the v1 workaround; v2 is native. |
 | 6 Accuracy & feel (v3) | Done — hold-to-settle median, draggable aim + 3× loupe, haptic tick, device calibration, copy, share, photo capture. |
 | 6b Tap-to-measure (v4) | Done — tap two spots on the image; `sampleHit(frame, x, y, wantsFloor)` is shared with the ring path via `placePoint()`. |
-| 7 More modes (v4) | Next — polygon perimeter + area, volume, level/slope, diameter. |
-| 8 Camera pack (v5) | Next — torch, camera-config selection, pinch zoom, grid. |
+| 7 More modes (v5) | Done — Perimeter (with shoelace area), Volume, Level, Diameter. Nine modes total. |
+| 8 Camera pack (v5) | Done — sharpest camera config, torch via CameraManager, 3×3 grid. No zoom: ARCore exposes none. |
+| 9 Audit (v5.1) | Done — seven bugs found by reading the code end to end; listed in §7a. |
 
 Also built beyond the plan: the maths lives in `MeasureEngine` / `Projector` with no Android imports, so it
 can be tested on a plain JVM; CI verifies the APK contents (manifest, dex, `resources.arsc`, `lib/**/*.so`
@@ -155,3 +156,22 @@ Verification done here: `javalang` parses all 6 sources in CI-equivalent syntax,
 runner, `apksigner verify` passes, and the ARCore API surface was checked by parsing the AAR's own class
 files rather than from memory. **Not** verifiable in this sandbox: the actual camera/ARCore session and
 the numbers it produces — that needs the phone.
+
+## 7a. The audit — what reading the whole thing end to end turned up
+
+1. **Session paused after the surface, not before.** ARCore's own sample warns this can hang the
+   camera on older devices. `onPause()` now pauses the session first.
+2. **The GL thread could touch a closed session.** `onDestroy()` closed the session while a frame
+   was still queued; `update()` now also catches `RuntimeException`, and the renderer is detached
+   from the session before it closes.
+3. **`onSaved` ran on the GL thread**, touching `SharedPreferences` and `Toast`. Posted to the main
+   thread.
+4. **`PERIMETER` ignored the calibration factor** — raw length while every other length was scaled.
+5. **Depth and focus could lock out a device.** `DepthMode.AUTOMATIC` and `FocusMode.AUTO` are not
+   universal; they now fall back, and `session.isSupported(config)` is checked before `configure()`.
+6. **The HUD posted a Runnable every frame** — Level mode made that permanent. Throttled to 12/s.
+7. **History could only be cleared wholesale**, and `syncModeChips` carried dead code. Rows delete
+   individually now.
+
+Confirmed against the AAR rather than memory: ARCore 1.41 has **no** flash API in `Config` or
+`CameraConfig`, which is why the torch goes through `CameraManager`.
