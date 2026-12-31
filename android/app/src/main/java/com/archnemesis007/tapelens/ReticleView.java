@@ -15,6 +15,8 @@ final class ReticleView extends View {
     static final int STATE_OFF = 0;
     static final int STATE_READY = 1;
     static final int STATE_WARN = 2;
+    /** Hit exists, but it is a depth estimate or very far away: usable, not trustworthy. */
+    static final int STATE_SOFT = 3;
 
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -108,12 +110,16 @@ final class ReticleView extends View {
             case STATE_WARN:
                 color = Color.rgb(255, 200, 97);
                 break;
+            case STATE_SOFT:
+                color = Color.rgb(169, 193, 255);
+                break;
             default:
                 color = Color.argb(120, 234, 246, 255);
                 break;
         }
 
         ringPaint.setColor(color);
+        ringPaint.setStrokeWidth(state == STATE_SOFT ? dp(1.5f) : dp(2f));
         canvas.drawCircle(cx, cy, radius, ringPaint);
 
         tickPaint.setColor(color);

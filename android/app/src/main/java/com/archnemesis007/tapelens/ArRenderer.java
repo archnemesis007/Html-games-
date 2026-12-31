@@ -66,6 +66,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         String value = "";
         /** What the value would be if the point under the ring were placed now. */
         String preview = "";
+        /** What the ring is looking at: surface kind and distance. */
+        String surface = "";
         String subtitle = "";
         String hint = "";
         boolean complete;
@@ -199,6 +201,23 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private volatile boolean pendingUnits;
     private volatile int pendingImperial = -1;
     private volatile int pendingMode = -1;
+
+    /** Hit quality, best first: a tracked plane beats a depth estimate beats a bare point. */
+    private static final int QUALITY_PLANE = 0;
+    private static final int QUALITY_DEPTH = 1;
+    private static final int QUALITY_POINT = 2;
+    /** Closer than this is the lens or a depth artefact, not the object being measured. */
+    private static final float MIN_HIT_DISTANCE = 0.12f;
+    /** Past this ARCore's accuracy falls apart; the ring says so instead of pretending. */
+    private static final float MAX_RELIABLE_DISTANCE = 5f;
+
+    private int hitQuality = QUALITY_POINT;
+    private float hitDistance;
+    private static final float[] IDENTITY_ROTATION = {0f, 0f, 0f, 1f};
+    private long frames;
+    /** The winning hit of the last sample, so its own anchor can be used while it is valid. */
+    private HitResult bestHitResult;
+    private boolean warnedSoftPoint;
 
     private final float[] hitTranslation = new float[3];
     private final float[] hitRotation = new float[4];
@@ -437,6 +456,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             }
         }
 
+        frames++;
         drawOverlay();
         publishHud(false);
         // The photo is taken before the magnifier is drawn: it is an aiming aid, not content.
@@ -465,6 +485,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             pendingMode = -1;
             engine.setMode(mode);
             detachAnchors();
+            warnedSoftPoint = false;
             publishHud(true);
         }
         if (pendingUnits) {
@@ -504,6 +525,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             pendingClear = false;
             engine.clear();
             detachAnchors();
+            warnedSoftPoint = false;
             publishHud(true);
         }
         if (pendingSave) {
@@ -553,14 +575,26 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             rotation = gatherR;
         }
 
-        placePoint(px, py, pz, horizontal, rotation);
+        // A gathered median is our own position, so it cannot borrow the hit's anchor.
+        placePoint(px, py, pz, horizontal, rotation, gatherCount < 3);
     }
 
     /** Adds the point, anchors it in the world, and tells the HUD + haptics. */
-    private void placePoint(float px, float py, float pz, boolean horizontal, float[] rotation) {
+    private void placePoint(float px, float py, float pz, boolean horizontal, float[] rotation,
+                            boolean useHitAnchor) {
         if (engine.mode() == MeasureEngine.LEVEL) {
             toast("Level mode needs no points \u2014 aim, read, then Save.");
             return;
+        }
+        // Two taps on practically the same spot is the classic depth artefact: it would save a
+        // 3 cm "length" for an object that is metres away.
+        if (engine.count() > 0) {
+            float[] last = engine.point(engine.count() - 1);
+            float[] candidate = {px, py, pz};
+            if (MeasureEngine.distance(last, candidate) < 0.02f) {
+                toast("That is the same spot as the last point \u2014 aim at the other end.");
+                return;
+            }
         }
         if (!engine.addPoint(px, py, pz, horizontal)) {
             if (engine.wantsFloorNow()) {
@@ -575,15 +609,28 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         Session activeSession = session;
         if (activeSession != null) {
             try {
-                float[] position = {px, py, pz};
-                float[] quaternion = {rotation[0], rotation[1], rotation[2], rotation[3]};
-                anchor = activeSession.createAnchor(new Pose(position, quaternion));
+                // Anchoring the hit itself inherits its trackable, which is what keeps a point
+                // glued to the object instead of drifting as the world map refines.
+                if (useHitAnchor && bestHitResult != null) {
+                    anchor = bestHitResult.createAnchor();
+                }
+                if (anchor == null) {
+                    float[] position = {px, py, pz};
+                    float[] quaternion = {rotation[0], rotation[1], rotation[2], rotation[3]};
+                    anchor = activeSession.createAnchor(new Pose(position, quaternion));
+                }
             } catch (RuntimeException ignored) {
                 // The point still stands even if the anchor could not be created.
             }
         }
         anchors.add(anchor);
         notifyPointAdded();
+        if (hitQuality != QUALITY_PLANE && !warnedSoftPoint) {
+            warnedSoftPoint = true;
+            toast(hitDistance > MAX_RELIABLE_DISTANCE
+                    ? "Far away and depth-only \u2014 expect several cm of error at this range."
+                    : "Rough surface: this point came from depth, not a flat plane. Expect a few cm.");
+        }
         publishHud(true);
     }
 
@@ -669,6 +716,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private boolean sampleHit(Frame frame, float x, float y, boolean wantsFloor) {
         boolean haveBest = false;
         boolean bestHorizontal = false;
+        int bestQuality = QUALITY_POINT;
+        float bestDistance = 0f;
+        HitResult bestHit = null;
+        boolean haveFallback = false;
 
         try {
             // hitTest returns a raw List in 1.41; the element type is HitResult.
@@ -676,16 +727,28 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             java.util.List<HitResult> hits = (java.util.List<HitResult>) frame.hitTest(x, y);
             for (HitResult hit : hits) {
                 Trackable trackable = hit.getTrackable();
+                int quality;
                 if (trackable instanceof Plane) {
                     if (!((Plane) trackable).isPoseInPolygon(hit.getHitPose())) {
                         continue;
                     }
+                    quality = QUALITY_PLANE;
+                } else if (trackable instanceof DepthPoint) {
+                    quality = QUALITY_DEPTH;
                 } else if (trackable instanceof Point) {
                     if (((Point) trackable).getOrientationMode()
                             != Point.OrientationMode.ESTIMATED_SURFACE_NORMAL) {
                         continue;
                     }
-                } else if (!(trackable instanceof DepthPoint)) {
+                    quality = QUALITY_POINT;
+                } else {
+                    continue;
+                }
+
+                float distance = hit.getDistance();
+                // Anything closer than a hand's width is the lens or the depth sensor talking,
+                // not the object being measured.
+                if (distance < MIN_HIT_DISTANCE) {
                     continue;
                 }
 
@@ -695,20 +758,35 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                         rotationQuaternion[0], rotationQuaternion[1],
                         rotationQuaternion[2], rotationQuaternion[3])) > 0.75f;
 
-                if (!haveBest) {
+                boolean usable = !wantsFloor || horizontal;
+                if (!usable) {
+                    // Keep one wall hit so the ring can turn amber and explain itself.
+                    if (!haveFallback) {
+                        pose.getTranslation(bestT, 0);
+                        System.arraycopy(rotationQuaternion, 0, bestR, 0, 4);
+                        haveFallback = true;
+                        bestHorizontal = horizontal;
+                        bestQuality = quality;
+                        bestDistance = distance;
+                        bestHit = hit;
+                    }
+                    continue;
+                }
+
+                // A tracked plane beats a depth estimate beats a bare feature point: depth and
+                // point hits are re-estimated every frame, which is exactly why a marker placed
+                // on one appears to slide off the object as the phone moves.
+                if (!haveBest || quality < bestQuality) {
                     pose.getTranslation(bestT, 0);
                     System.arraycopy(rotationQuaternion, 0, bestR, 0, 4);
                     haveBest = true;
                     bestHorizontal = horizontal;
-                }
-                if (wantsFloor && !horizontal) {
-                    continue;
-                }
-                if (horizontal || !wantsFloor) {
-                    pose.getTranslation(bestT, 0);
-                    System.arraycopy(rotationQuaternion, 0, bestR, 0, 4);
-                    bestHorizontal = horizontal;
-                    break;
+                    bestQuality = quality;
+                    bestDistance = distance;
+                    bestHit = hit;
+                    if (quality == QUALITY_PLANE) {
+                        break; // nothing can beat a plane
+                    }
                 }
             }
         } catch (RuntimeException e) {
@@ -717,20 +795,30 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             return false;
         }
 
-        if (!haveBest) {
+        if (!haveBest && !haveFallback) {
             hitValid = false;
             hitState = ReticleView.STATE_OFF;
+            hitQuality = QUALITY_POINT;
+            hitDistance = 0f;
+            bestHitResult = null;
             return false;
         }
 
-        // A wall is still a hit, just not a floor — keep it so the user sees why.
         System.arraycopy(bestT, 0, hitTranslation, 0, 3);
         System.arraycopy(bestR, 0, hitRotation, 0, 4);
         hitHorizontal = bestHorizontal;
+        hitQuality = bestQuality;
+        hitDistance = bestDistance;
+        bestHitResult = bestHit;
         hitValid = true;
-        hitState = (wantsFloor && !bestHorizontal)
-                ? ReticleView.STATE_WARN
-                : ReticleView.STATE_READY;
+
+        if (wantsFloor && !bestHorizontal) {
+            hitState = ReticleView.STATE_WARN;          // a wall where a floor is needed
+        } else if (bestQuality == QUALITY_PLANE && bestDistance <= MAX_RELIABLE_DISTANCE) {
+            hitState = ReticleView.STATE_READY;         // tracked plane, sane range
+        } else {
+            hitState = ReticleView.STATE_SOFT;          // depth/point estimate, or very far
+        }
         return true;
     }
 
@@ -759,7 +847,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             return;
         }
 
-        placePoint(hitTranslation[0], hitTranslation[1], hitTranslation[2], hitHorizontal, hitRotation);
+        placePoint(hitTranslation[0], hitTranslation[1], hitTranslation[2], hitHorizontal, hitRotation, true);
         updateHitTest(frame); // give the ring its own feedback back for this frame
     }
 
@@ -789,9 +877,24 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     private void updateAnchorPositions() {
         int count = Math.min(anchors.size(), engine.count());
+        Session activeSession = session;
+        boolean retryNow = (frames % 30) == 0;
         for (int i = 0; i < count; i++) {
             Anchor anchor = anchors.get(i);
-            if (anchor == null || anchor.getTrackingState() != TrackingState.TRACKING) {
+            if (anchor == null) {
+                // An anchor that failed to create leaves a raw world position, which drifts as
+                // ARCore refines its map. Try again now and then rather than giving up.
+                if (retryNow && activeSession != null) {
+                    try {
+                        float[] p = engine.point(i);
+                        anchors.set(i, activeSession.createAnchor(new Pose(p, IDENTITY_ROTATION)));
+                    } catch (RuntimeException ignored) {
+                        // Still no anchor; the point keeps its last known position.
+                    }
+                }
+                continue;
+            }
+            if (anchor.getTrackingState() != TrackingState.TRACKING) {
                 continue;
             }
             anchor.getPose().getTranslation(translation, 0);
@@ -1347,6 +1450,50 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         });
     }
 
+    /**
+     * A length of a few centimetres between two taps is nearly always a depth artefact on a
+     * shiny, curved or distant object — say so on the card instead of showing a confident number.
+     */
+    private String subtitleWithSuspicion() {
+        String subtitle = engine.subtitle();
+        if (!engine.complete() || !isLengthMode(engine.mode())) {
+            return subtitle;
+        }
+        float value = engine.value();
+        if (value > 0.05f) {
+            return subtitle;
+        }
+        return "\u26A0 points only "
+                + MeasureEngine.lengthText(value, engine.imperial())
+                + " apart \u2014 aim at a flat surface and try again";
+    }
+
+    private static boolean isLengthMode(int mode) {
+        return mode == MeasureEngine.HEIGHT || mode == MeasureEngine.DISTANCE
+                || mode == MeasureEngine.PATH || mode == MeasureEngine.PERIMETER
+                || mode == MeasureEngine.DIAMETER;
+    }
+
+    /** One line telling the user what the ring is on: the fix for "why is this number wrong?". */
+    private String surfaceText() {
+        if (!trackingNow) {
+            return "tracking lost \u2014 move the phone slowly";
+        }
+        if (!hitValid) {
+            return "no surface under the ring";
+        }
+        String range = MeasureEngine.lengthText(hitDistance, engine.imperial());
+        if (hitQuality == QUALITY_PLANE) {
+            return hitDistance > MAX_RELIABLE_DISTANCE
+                    ? "flat surface \u00B7 " + range + " \u00B7 far, expect several cm"
+                    : "flat surface \u00B7 " + range;
+        }
+        String kind = hitQuality == QUALITY_DEPTH ? "depth only" : "camera estimate";
+        return hitDistance > MAX_RELIABLE_DISTANCE
+                ? kind + " \u00B7 " + range + " \u00B7 far and rough"
+                : kind + " \u00B7 " + range + " \u00B7 rough";
+    }
+
     private void publishHud(boolean force) {
         String value = engine.complete() ? engine.formatted() : "";
         String preview = "";
@@ -1373,7 +1520,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         state.modeName = engine.modeName();
         state.value = value;
         state.preview = preview;
-        state.subtitle = engine.subtitle();
+        state.surface = surfaceText();
+        state.subtitle = subtitleWithSuspicion();
         state.hint = engine.hint();
         state.complete = engine.complete();
         state.imperial = engine.imperial();

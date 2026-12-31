@@ -27,6 +27,10 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -759,12 +763,28 @@ public class MainActivity extends Activity {
 
     }
 
-    private void applyHud(ArRenderer.HudState state) {
-        if (state.tracking) {
-            statusView.setText(state.hint);
-        } else {
-            statusView.setText("Move the phone slowly to find the floor");
+    /**
+     * Two lines: what to do, and what the ring is actually looking at. That second line is the
+     * answer to "why is this number wrong?" — it names the surface and the range.
+     */
+    private void setStatus(String hint, String surface) {
+        if (surface == null || surface.length() == 0) {
+            statusView.setText(hint);
+            return;
         }
+        String full = hint + "\n" + surface;
+        SpannableString text = new SpannableString(full);
+        int start = hint.length() + 1;
+        text.setSpan(new RelativeSizeSpan(0.86f), start, full.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        text.setSpan(new ForegroundColorSpan(Color.parseColor("#9fb6c9")), start, full.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        statusView.setText(text);
+    }
+
+    private void applyHud(ArRenderer.HudState state) {
+        setStatus(state.tracking ? state.hint : "Move the phone slowly to find the floor",
+                state.surface);
         reticle.setState(state.hitState);
         unitsChip.setText(state.imperial ? "ft/in" : "cm");
 
