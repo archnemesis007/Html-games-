@@ -138,15 +138,14 @@ public class MainActivity extends Activity {
 
         @Override
         public void onToast(String message) {
-            showMessage(MainActivity.this, message);
+            showMessage(message);
         }
 
         @Override
         public void onSaved(String modeName, String valueText, long timestamp) {
             appendHistory(modeName, valueText, timestamp);
             buzz(30);
-            showMessage(MainActivity.this,
-                    "Saved \u2014 " + modeName + " " + valueText);
+            showMessage("Saved \u2014 " + modeName + " " + valueText);
         }
 
         @Override
@@ -480,7 +479,7 @@ public class MainActivity extends Activity {
                         long held = SystemClock.uptimeMillis() - aimDownTime;
                         if (held >= 450L) {
                             setAim(0f, 0f);
-                            showMessage(MainActivity.this, "Aim re-centred.");
+                            showMessage("Aim re-centred.");
                         } else {
                             renderer.requestAddAt(aimStartX, aimStartY);
                         }
@@ -776,7 +775,7 @@ public class MainActivity extends Activity {
             public boolean onLongClick(View v) {
                 renderer.requestClearGhosts();
                 renderer.requestClear();
-                showMessage(MainActivity.this, "Cleared, including kept measurements.");
+                showMessage("Cleared, including kept measurements.");
                 return true;
             }
         });
@@ -967,7 +966,7 @@ public class MainActivity extends Activity {
             torchCameraId = findTorchCamera();
         }
         if (torchCameraId == null) {
-            showMessage(this, "This phone has no back flash to drive.");
+            showMessage("This phone has no back flash to drive.");
             return;
         }
         CameraManager manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
@@ -982,8 +981,7 @@ public class MainActivity extends Activity {
             torchOn = false;
             styleChip(torchChip, false);
             String reason = e.getClass().getSimpleName();
-            showMessage(this,
-                    on ? "The LED stays off while ARCore holds the camera (" + reason + ")."
+            showMessage(on ? "The LED stays off while ARCore holds the camera (" + reason + ")."
                             : "Could not switch the LED off (" + reason + ").");
         }
     }
@@ -1137,7 +1135,7 @@ public class MainActivity extends Activity {
         }
         clipboard.setPrimaryClip(ClipData.newPlainText("TapeLens", text));
         buzz(12);
-        showMessage(this, "Copied: " + text);
+        showMessage("Copied: " + text);
     }
 
     private void showCalibration() {
@@ -1172,7 +1170,7 @@ public class MainActivity extends Activity {
                     public void onClick(DialogInterface dialog, int which) {
                         prefs().edit().putFloat(PREF_SCALE, 1f).apply();
                         renderer.requestSetScale(1f);
-                        showMessage(MainActivity.this, "Correction cleared.");
+                        showMessage("Correction cleared.");
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -1191,17 +1189,17 @@ public class MainActivity extends Activity {
         float measured = parseNumber(measuredText);
         float actual = parseNumber(actualText);
         if (measured <= 0f || actual <= 0f) {
-            showMessage(this, "Both numbers are needed, in cm.");
+            showMessage("Both numbers are needed, in cm.");
             return;
         }
         float factor = actual / measured;
         if (factor < 0.9f || factor > 1.1f) {
-            showMessage(this, "That is over a 10% correction \u2014 check both numbers.");
+            showMessage("That is over a 10% correction \u2014 check both numbers.");
             return;
         }
         prefs().edit().putFloat(PREF_SCALE, factor).apply();
         renderer.requestSetScale(factor);
-        showMessage(this, String.format(Locale.US, "Correction %.4f\u00D7 applied.", factor));
+        showMessage(String.format(Locale.US, "Correction %.4f\u00D7 applied.", factor));
     }
 
     private float parseNumber(String text) {
@@ -1237,7 +1235,7 @@ public class MainActivity extends Activity {
                 }
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                 out.close();
-                showMessage(this, "Saved to Pictures/TapeLens");
+                showMessage("Saved to Pictures/TapeLens");
             } else {
                 // Android 8-9: no MediaStore volume access without a storage permission, so keep
                 // the file in the app's own Pictures folder and say where it is.
@@ -1249,10 +1247,10 @@ public class MainActivity extends Activity {
                 FileOutputStream out = new FileOutputStream(file);
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
                 out.close();
-                showMessage(this, "Saved to " + file.getAbsolutePath());
+                showMessage("Saved to " + file.getAbsolutePath());
             }
         } catch (Exception e) {
-            showMessage(this, "Could not save the photo (" + e.getClass().getSimpleName() + ").");
+            showMessage("Could not save the photo (" + e.getClass().getSimpleName() + ").");
         } finally {
             bitmap.recycle();
         }
@@ -1309,7 +1307,7 @@ public class MainActivity extends Activity {
             rebuilt.append(rows[i]);
         }
         prefs().edit().putString(PREF_HISTORY, rebuilt.toString()).apply();
-        showMessage(this, "Deleted.");
+        showMessage("Deleted.");
     }
 
     private void shareHistory(String[] rows) {
@@ -1333,7 +1331,7 @@ public class MainActivity extends Activity {
     private void showHistory() {
         String existing = prefs().getString(PREF_HISTORY, "");
         if (existing == null || existing.length() == 0) {
-            showMessage(this, "Nothing saved yet.");
+            showMessage("Nothing saved yet.");
             return;
         }
         final String[] rows = existing.split("\n");
@@ -1363,7 +1361,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         prefs().edit().remove(PREF_HISTORY).apply();
-                        showMessage(MainActivity.this, "History cleared.");
+                        showMessage("History cleared.");
                     }
                 })
                 .setPositiveButton("Close", null)
