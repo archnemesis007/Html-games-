@@ -4,8 +4,8 @@ A personal measuring tool for Android: tap two spots (or aim the ring and press 
 length. **No browser, no hosting, no account, no internet permission.** Everything — camera,
 ARCore tracking, maths, history — happens inside the app.
 
-**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v9/app-release.apk>
-(`sha256 fdb9a099…cf754f53c`). Open it on the phone, allow "install unknown apps", install.
+**Install:** <https://github.com/archnemesis007/Html-games-/releases/download/tapelens-v10/app-release.apk>
+(`sha256 5d337a08…5cad527e`). Open it on the phone, allow "install unknown apps", install.
 Newer builds install straight over older ones — CI signs every build with the same key.
 
 ## Modes
@@ -76,6 +76,22 @@ Hit selection ranks a tracked plane above a depth estimate above a bare feature 
 depth points are re-estimated every frame and are not part of ARCore's world map — that is exactly why a
 marker placed on one slides off the object as the phone moves. Points are anchored with the hit's
 own anchor, so they stay glued to what you measured.
+
+## Precise points: measure by stepping sideways
+
+The ⌖ button places a point by **triangulation**. Aim the ring at the spot, press ⌖, step about
+30 cm sideways while keeping the spot under the ring, and press ⌖ again. Two directions from two
+positions meet at one place, and the camera already knows how far it moved — so the answer comes from
+parallax instead of a depth estimate.
+
+- Works on things with no surface at all: a bottle's top, a bucket rim, a door-frame corner.
+- The error is `distance² × aim error ÷ step`: about ±7 mm at 1 m with a 0.4 m step, ±2 cm at 2 m.
+  The status line shows the live estimate (`moved 22 cm · 8° · about ±4 mm`) before you commit.
+- Refused when the step is under 15 cm, the rays are within about 1°, or they meet behind the camera.
+- A small greyscale still of the spot freezes on the left while you move, so you can find it again.
+- Long press ⌖ to cancel.
+
+A precise point is just a point: it works in Height, Distance, Diameter and every other mode.
 
 ## Measuring things that have no surface on top
 
