@@ -234,6 +234,8 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private boolean warnedSoftPoint;
     private boolean notifiedProjection;
     private boolean warnedTooClose;
+    /** The ring's point came from ray projection, not a surface: it is an estimate, said so. */
+    private boolean hitProjected;
 
     /**
      * Precise points: aim, press, step sideways, press again. Two rays from two positions make a
@@ -830,6 +832,28 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                 && hitState == ReticleView.STATE_READY) {
             recordGatherSample();
         }
+
+        hitProjected = false;
+        // Aiming at something with no surface — a bottle top, a box lid, the far rim of a bucket:
+        // there is nothing to hit there, but the point a tap would create is already known (the tap
+        // ray at the distance of the point before it). Showing it while you aim means a height can
+        // be read by tilting the phone, without a second hit or a second guess.
+        boolean unresolved = !hitValid || hitQuality != QUALITY_PLANE;
+        if (unresolved && engine.count() > 0 && engine.count() < engine.pointsAllowed()
+                && engine.mode() != MeasureEngine.LEVEL) {
+            boolean floorMode = engine.mode() == MeasureEngine.AREA
+                    || engine.mode() == MeasureEngine.PERIMETER;
+            float[] previous = engine.point(engine.count() - 1);
+            if (projectTapOntoPlane(frame, aimX, aimY, previous, floorMode, projectedPoint)) {
+                hitTranslation[0] = projectedPoint[0];
+                hitTranslation[1] = projectedPoint[1];
+                hitTranslation[2] = projectedPoint[2];
+                hitValid = true;
+                hitProjected = true;
+                hitState = ReticleView.STATE_SOFT;
+                hitDistance = Projector.distance3(liveTranslation, projectedPoint);
+            }
+        }
     }
 
     /**
@@ -1342,6 +1366,18 @@ final class ArRenderer implements GLSurfaceView.Renderer {
                 drawBoxVolume();
                 labelFrom = 0;
                 labelTo = 2;
+            } else if (mode == MeasureEngine.AREA && count >= 3) {
+                List<Integer> outline = engine.outlineOrder();
+                for (int k = 0; k < outline.size(); k++) {
+                    int from = outline.get(k);
+                    int to = outline.get((k + 1) % outline.size());
+                    if (visible[from] && visible[to]) {
+                        addLine(screen[from], depth[from], screen[to], depth[to],
+                                width, height, 4f, 0.30f, 0.88f, 1f, 0.95f);
+                    }
+                }
+                labelFrom = outline.get(0);
+                labelTo = outline.get(1 % outline.size());
             } else if (mode == MeasureEngine.PATH) {
                 for (int i = 1; i < count; i++) {
                     if (visible[i - 1] && visible[i]) {
@@ -1837,6 +1873,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         }
         if (!hitValid) {
             return "no surface under the ring";
+        }
+        if (hitProjected) {
+            return "no surface \u00B7 by distance \u00B7 "
+                    + MeasureEngine.lengthText(hitDistance, engine.imperial());
         }
         String range = MeasureEngine.lengthText(hitDistance, engine.imperial());
         if (hitQuality == QUALITY_PLANE) {

@@ -1,6 +1,8 @@
 package com.archnemesis007.tapelens;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -144,9 +146,11 @@ public final class MeasureEngine {
                 return 0;
             case HEIGHT:
             case DISTANCE:
-            case AREA:
             case DIAMETER:
                 return 2;
+            case AREA:
+                // Corners in any order, up to six of them: a hull takes whatever it is given.
+                return 6;
             case ANGLE:
             case VOLUME:
                 return 3;
@@ -165,6 +169,7 @@ public final class MeasureEngine {
             case VOLUME:
                 return 3;
             case PERIMETER:
+            case AREA:
                 return 3;
             default:
                 return 2;
@@ -221,6 +226,149 @@ public final class MeasureEngine {
     /** Rectangle footprint of two opposite corners, measured on the horizontal plane. */
     public static float rectangleArea(float[] a, float[] b) {
         return Math.abs(b[0] - a[0]) * Math.abs(b[2] - a[2]);
+    }
+
+    /**
+     * Area of the convex hull of the points, projected on the floor.
+     *
+     * The hull is the point: with a plain shoelace in tap order, tapping the corners of a table in
+     * the order front-left, back-right, front-right, back-left draws a bow-tie and reports half the
+     * real area. The hull does not care which order they arrived in.
+     */
+    public static float convexHullArea(List<float[]> pts) {
+        List<Integer> order = hullOrder(pts);
+        if (order.size() < 3) {
+            return 0f;
+        }
+        float sum = 0f;
+        for (int i = 0; i < order.size(); i++) {
+            float[] a = pts.get(order.get(i));
+            float[] b = pts.get(order.get((i + 1) % order.size()));
+            sum += a[0] * b[2] - b[0] * a[2];
+        }
+        return Math.abs(sum) * 0.5f;
+    }
+
+    /**
+     * The area of the corners a user tapped.
+     *
+     * If the outline they made does not cross itself, the exact polygon area is used — that keeps an
+     * L-shaped room at its true area instead of filling in the notch. If the corners were tapped out
+     * of order the outline is a bow-tie and its shoelace is meaningless, so the convex hull is used
+     * instead: it is always a real, enclosed area, just the smallest one that contains the taps.
+     */
+    public static float areaOfCorners(List<float[]> pts) {
+        if (pts.size() < 3) {
+            return 0f;
+        }
+        if (isSimplePolygon(pts)) {
+            float sum = 0f;
+            for (int i = 0; i < pts.size(); i++) {
+                float[] a = pts.get(i);
+                float[] b = pts.get((i + 1) % pts.size());
+                sum += a[0] * b[2] - b[0] * a[2];
+            }
+            return Math.abs(sum) * 0.5f;
+        }
+        return convexHullArea(pts);
+    }
+
+    /** True when the corners, joined in the order they were tapped, do not cross themselves. */
+    public static boolean isSimplePolygon(List<float[]> pts) {
+        int n = pts.size();
+        if (n < 4) {
+            return true;
+        }
+        for (int i = 0; i < n; i++) {
+            float[] a1 = pts.get(i);
+            float[] a2 = pts.get((i + 1) % n);
+            for (int j = i + 1; j < n; j++) {
+                // Neighbouring edges share an end point by design; only real crossings count.
+                if (j == i || j == (i + 1) % n || (j + 1) % n == i) {
+                    continue;
+                }
+                float[] b1 = pts.get(j);
+                float[] b2 = pts.get((j + 1) % n);
+                if (segmentsCross(a1, a2, b1, b2)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean segmentsCross(float[] p1, float[] p2, float[] p3, float[] p4) {
+        float d1 = sideOf(p3, p4, p1);
+        float d2 = sideOf(p3, p4, p2);
+        float d3 = sideOf(p1, p2, p3);
+        float d4 = sideOf(p1, p2, p4);
+        return ((d1 > 0f && d2 < 0f) || (d1 < 0f && d2 > 0f))
+                && ((d3 > 0f && d4 < 0f) || (d3 < 0f && d4 > 0f));
+    }
+
+    private static float sideOf(float[] a, float[] b, float[] c) {
+        return (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+    }
+
+    /** The order to join the corners in when drawing: as tapped if that is a real outline, else the hull. */
+    public List<Integer> outlineOrder() {
+        List<Integer> order = new ArrayList<Integer>();
+        if (!isSimplePolygon(points)) {
+            return hullOrder(points);
+        }
+        for (int i = 0; i < points.size(); i++) {
+            order.add(i);
+        }
+        return order;
+    }
+
+    /** Indices of the points around their convex hull (monotone chain). Used for drawing too. */
+    public static List<Integer> hullOrder(List<float[]> pts) {
+        int n = pts.size();
+        List<Integer> hull = new ArrayList<Integer>();
+        if (n < 3) {
+            for (int i = 0; i < n; i++) {
+                hull.add(i);
+            }
+            return hull;
+        }
+        Integer[] sorted = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            sorted[i] = i;
+        }
+        final List<float[]> points = pts;
+        Arrays.sort(sorted, new Comparator<Integer>() {
+            @Override
+            public int compare(Integer left, Integer right) {
+                float lx = points.get(left)[0];
+                float rx = points.get(right)[0];
+                if (lx != rx) {
+                    return lx < rx ? -1 : 1;
+                }
+                float lz = points.get(left)[2];
+                float rz = points.get(right)[2];
+                return lz == rz ? 0 : (lz < rz ? -1 : 1);
+            }
+        });
+        for (int pass = 0; pass < 2; pass++) {
+            int start = hull.size();
+            for (int step = 0; step < n; step++) {
+                int index = pass == 0 ? sorted[step] : sorted[n - 1 - step];
+                while (hull.size() >= start + 2) {
+                    float[] a = points.get(hull.get(hull.size() - 2));
+                    float[] b = points.get(hull.get(hull.size() - 1));
+                    float[] c = points.get(index);
+                    float cross = (b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0]);
+                    if (cross > 0f) {
+                        break;
+                    }
+                    hull.remove(hull.size() - 1);
+                }
+                hull.add(index);
+            }
+            hull.remove(hull.size() - 1);
+        }
+        return hull;
     }
 
     /**
@@ -338,7 +486,7 @@ public final class MeasureEngine {
             case PERIMETER:
                 return n >= 3 ? closedPathLength(pts) : 0f;
             case AREA:
-                return n >= 2 ? rectangleArea(pts.get(0), pts.get(1)) : 0f;
+                return n >= 3 ? areaOfCorners(pts) : 0f;
             case VOLUME:
                 return n >= 3 ? boxVolume(pts) : 0f;
             case ANGLE:
@@ -441,12 +589,11 @@ public final class MeasureEngine {
                 return corners + " corners \u00B7 floor area "
                         + areaText(polygonAreaValue(), imperial);
             }
-            case AREA: {
-                float[] a = points.get(0);
-                float[] b = points.get(1);
-                return lengthText(Math.abs(b[0] - a[0]), imperial) + " \u00D7 "
-                        + lengthText(Math.abs(b[2] - a[2]), imperial);
-            }
+            case AREA:
+                if (points.size() >= 3 && !isSimplePolygon(points)) {
+                    return points.size() + " corners \u00B7 tapped out of order, using the outline";
+                }
+                return points.size() + " corners \u00B7 outline area";
             case VOLUME: {
                 float[] e = boxExtents(points);
                 float k = scale;
@@ -496,9 +643,9 @@ public final class MeasureEngine {
                 if (n < 3) return "Tap the next corner (" + n + " so far)";
                 return n + " corners \u00B7 tap more, or Save the perimeter";
             case AREA:
-                if (n == 0) return "Tap one corner on the floor";
-                if (n == 1) return "Now the opposite corner";
-                return "Hold still \u2014 tap Save to keep it";
+                if (n == 0) return "Tap a corner on the floor";
+                if (n < 3) return "Tap the next corner \u2014 any order (" + n + " so far)";
+                return n + " corners \u00B7 tap more, or Save the area";
             case VOLUME:
                 if (n == 0) return "Tap the bottom corner of the box";
                 if (n == 1) return "Tap the corner along one edge";
