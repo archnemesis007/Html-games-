@@ -22,6 +22,8 @@ final class ReticleView extends View {
     private int state = STATE_OFF;
     private float offsetX;
     private float offsetY;
+    private boolean grid;
+    private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     ReticleView(Context context) {
         super(context);
@@ -31,6 +33,9 @@ final class ReticleView extends View {
         ringPaint.setStrokeWidth(dp(2f));
         dotPaint.setStyle(Paint.Style.FILL);
         tickPaint.setStrokeWidth(dp(1.5f));
+        gridPaint.setStyle(Paint.Style.STROKE);
+        gridPaint.setStrokeWidth(dp(1f));
+        gridPaint.setColor(Color.argb(70, 220, 240, 255));
     }
 
     void setState(int newState) {
@@ -61,6 +66,17 @@ final class ReticleView extends View {
         return offsetY;
     }
 
+    void setGrid(boolean enabled) {
+        if (grid != enabled) {
+            grid = enabled;
+            invalidate();
+        }
+    }
+
+    boolean grid() {
+        return grid;
+    }
+
     private float dp(float value) {
         return value * getResources().getDisplayMetrics().density;
     }
@@ -68,6 +84,18 @@ final class ReticleView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+
+        if (grid) {
+            float w = getWidth();
+            float h = getHeight();
+            for (int i = 1; i <= 2; i++) {
+                float x = w * i / 3f;
+                float y = h * i / 3f;
+                canvas.drawLine(x, 0f, x, h, gridPaint);
+                canvas.drawLine(0f, y, w, y, gridPaint);
+            }
+        }
+
         float cx = getWidth() / 2f + offsetX;
         float cy = getHeight() / 2f + offsetY;
         float radius = dp(26f);

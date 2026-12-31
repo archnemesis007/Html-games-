@@ -41,6 +41,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.google.ar.core.ArCoreApk;
+import com.google.ar.core.CameraConfig;
+import com.google.ar.core.CameraConfigFilter;
 import com.google.ar.core.Config;
 import com.google.ar.core.Session;
 
@@ -50,6 +52,7 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -81,6 +84,10 @@ public class MainActivity extends Activity {
     private ReticleView reticle;
     private TextView statusView;
     private TextView unitsChip;
+    private TextView torchChip;
+    private TextView gridChip;
+    private boolean torchOn;
+    private boolean gridOn;
     private TextView valueView;
     private TextView subtitleView;
     private LinearLayout resultCard;
@@ -181,15 +188,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        surfaceView.onPause();
+        // Order matters: pause the session first, then the surface. Android's own ARCore
+        // sample notes this avoids a camera hang on some older devices.
         if (session != null) {
             session.pause();
         }
+        surfaceView.onPause();
     }
 
     @Override
     protected void onDestroy() {
         if (session != null) {
+            renderer.setSession(null, 0);
             session.close();
             session = null;
         }
@@ -227,12 +237,28 @@ public class MainActivity extends Activity {
             session = new Session(this);
             Config config = new Config(session);
             config.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL);
-            config.setDepthMode(Config.DepthMode.AUTOMATIC);
             config.setLightEstimationMode(Config.LightEstimationMode.ENVIRONMENTAL_HDR);
             config.setUpdateMode(Config.UpdateMode.LATEST_CAMERA_IMAGE);
+            try {
+                if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                    config.setDepthMode(Config.DepthMode.AUTOMATIC);
+                } else {
+                    config.setDepthMode(Config.DepthMode.DISABLED);
+                }
+            } catch (RuntimeException e) {
+                config.setDepthMode(Config.DepthMode.DISABLED);
+            }
             // Auto focus keeps the feed sharp; the readout is smoothed so hunting is not visible.
             config.setFocusMode(Config.FocusMode.AUTO);
+
+            if (!session.isSupported(config)) {
+                // Stay usable on a device that cannot take the fancy settings.
+                config.setDepthMode(Config.DepthMode.DISABLED);
+                config.setFocusMode(Config.FocusMode.FIXED);
+                config.setLightEstimationMode(Config.LightEstimationMode.AMBIENT_INTENSITY);
+            }
             session.configure(config);
+            selectCameraConfig(session);
 
             int rotation = getDisplayRotation();
             renderer.setSession(session, rotation);
@@ -241,6 +267,46 @@ public class MainActivity extends Activity {
             showArProblem(e);
             return false;
         }
+    }
+
+    /**
+     * Picks the sharpest camera stream the device offers at 30 fps, plus a second configuration
+     * whose flash can be held on as a torch. Camera configuration is a nicety: any failure just
+     * leaves ARCore's default in place.
+     */
+    private void selectCameraConfig(Session newSession) {
+        try {
+            CameraConfigFilter filter = new CameraConfigFilter(newSession);
+            filter.setTargetFps(EnumSet.of(CameraConfig.TargetFps.TARGET_FPS_30));
+            filter.setDepthSensorUsage(EnumSet.of(
+                    CameraConfig.DepthSensorUsage.REQUIRE_AND_USE,
+                    CameraConfig.DepthSensorUsage.DO_NOT_USE));
+            List<CameraConfig> configs = newSession.getSupportedCameraConfigs(filter);
+            if (configs == null || configs.isEmpty()) {
+                return;
+            }
+            CameraConfig best = null;
+            CameraConfig bestTorch = null;
+            for (CameraConfig option : configs) {
+                if (best == null || pixels(option) > pixels(best)) {
+                    best = option;
+                }
+                if (option.getFlashMode() == CameraConfig.FlashMode.TORCH
+                        && (bestTorch == null || pixels(option) > pixels(bestTorch))) {
+                    bestTorch = option;
+                }
+            }
+            if (best != null) {
+                newSession.setCameraConfig(best);
+            }
+            renderer.offerCameraConfigs(best, bestTorch);
+        } catch (RuntimeException e) {
+            renderer.offerCameraConfigs(null, null);
+        }
+    }
+
+    private static long pixels(CameraConfig config) {
+        return (long) config.getImageSize().getWidth() * config.getImageSize().getHeight();
     }
 
     @SuppressWarnings("deprecation")
@@ -307,11 +373,23 @@ public class MainActivity extends Activity {
         view.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(14), dp(8), dp(14), dp(8));
+        styleChip(view, selected);
+        return view;
+    }
+
+    /** Cyan fill = on/selected, outlined = off. One place, so every chip agrees. */
+    private void styleChip(TextView view, boolean selected) {
         view.setTextColor(Color.parseColor(selected ? "#04121a" : "#a9bed2"));
         view.setBackground(selected
                 ? pill(Color.parseColor("#4ce0ff"), 0, 20f)
                 : pill(Color.parseColor("#123248"), Color.parseColor("#2a5b74"), 20f));
-        return view;
+    }
+
+    private LinearLayout.LayoutParams chipParams() {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(6);
+        return params;
     }
 
     private View buildUi() {
@@ -377,11 +455,16 @@ public class MainActivity extends Activity {
             }
         });
 
-        // ---- top bar: units + mode chips
+        // ---- top stack: tools on one row, modes on the next (mode names are long)
+        LinearLayout topStack = new LinearLayout(this);
+        topStack.setOrientation(LinearLayout.VERTICAL);
+        topStack.setPadding(dp(10), dp(10), dp(10), 0);
+
+        HorizontalScrollView toolScroller = new HorizontalScrollView(this);
+        toolScroller.setHorizontalScrollBarEnabled(false);
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(12), dp(12), dp(12), dp(12));
 
         unitsChip = chip("cm", false);
         unitsChip.setOnClickListener(new View.OnClickListener() {
@@ -391,6 +474,55 @@ public class MainActivity extends Activity {
             }
         });
         topBar.addView(unitsChip);
+
+        torchChip = chip("Torch", false);
+        torchChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (!renderer.torchAvailable()) {
+                    Toast.makeText(MainActivity.this,
+                            "This camera cannot hold the torch on.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                torchOn = !torchOn;
+                renderer.requestTorch(torchOn);
+                styleChip(torchChip, torchOn);
+            }
+        });
+        topBar.addView(torchChip, chipParams());
+
+        gridChip = chip("Grid", false);
+        gridChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                gridOn = !gridOn;
+                reticle.setGrid(gridOn);
+                styleChip(gridChip, gridOn);
+            }
+        });
+        topBar.addView(gridChip, chipParams());
+
+        TextView historyChip = chip("\u2261", false);
+        historyChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHistory();
+            }
+        });
+        topBar.addView(historyChip, chipParams());
+
+        TextView calibrateChip = chip("\u2699", false);
+        calibrateChip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCalibration();
+            }
+        });
+        topBar.addView(calibrateChip, chipParams());
+
+        toolScroller.addView(topBar);
+        topStack.addView(toolScroller, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         HorizontalScrollView scroller = new HorizontalScrollView(this);
         scroller.setHorizontalScrollBarEnabled(false);
@@ -414,38 +546,14 @@ public class MainActivity extends Activity {
         }
         scroller.addView(modeRow);
         LinearLayout.LayoutParams scrollerParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        scrollerParams.leftMargin = dp(8);
-        topBar.addView(scroller, scrollerParams);
-
-        TextView historyChip = chip("\u2261", false);
-        historyChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showHistory();
-            }
-        });
-        LinearLayout.LayoutParams historyParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        historyParams.leftMargin = dp(6);
-        topBar.addView(historyChip, historyParams);
-
-        TextView calibrateChip = chip("\u2699", false);
-        calibrateChip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showCalibration();
-            }
-        });
-        LinearLayout.LayoutParams calibrateParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        calibrateParams.leftMargin = dp(6);
-        topBar.addView(calibrateChip, calibrateParams);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scrollerParams.topMargin = dp(8);
+        topStack.addView(scroller, scrollerParams);
 
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         topParams.gravity = Gravity.TOP;
-        root.addView(topBar, topParams);
+        root.addView(topStack, topParams);
 
         // ---- status pill
         statusView = new TextView(this);
@@ -459,7 +567,7 @@ public class MainActivity extends Activity {
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusParams.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        statusParams.topMargin = dp(68);
+        statusParams.topMargin = dp(108);
         root.addView(statusView, statusParams);
 
         // ---- bottom stack: result card + buttons
@@ -616,13 +724,9 @@ public class MainActivity extends Activity {
 
     private void syncModeChips(int selected) {
         for (int i = 0; i < modeChips.size(); i++) {
-            TextView view = modeChips.get(i);
-            boolean isSelected = i == selected;
-            view.setTextColor(Color.parseColor(isSelected ? "#04121a" : "#a9bed2"));
-            view.setBackground(isSelected
-                    ? pill(Color.parseColor("#4ce0ff"), 0, 20f)
-                    : pill(Color.parseColor("#123248"), Color.parseColor("#2a5b74"), 20f));
+            styleChip(modeChips.get(i), i == selected);
         }
+
     }
 
     private void applyHud(ArRenderer.HudState state) {
@@ -824,6 +928,40 @@ public class MainActivity extends Activity {
         prefs().edit().putString(PREF_HISTORY, builder.toString()).apply();
     }
 
+    /** Deleting one line rather than the whole list — the reason people stop using history. */
+    private void confirmDeleteRow(final int index) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete this measurement?")
+                .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        deleteRow(index);
+                    }
+                })
+                .setNegativeButton("Keep", null)
+                .show();
+    }
+
+    private void deleteRow(int index) {
+        String existing = prefs().getString(PREF_HISTORY, "");
+        if (existing == null || existing.length() == 0) {
+            return;
+        }
+        String[] rows = existing.split("\n");
+        StringBuilder rebuilt = new StringBuilder();
+        for (int i = 0; i < rows.length; i++) {
+            if (i == index) {
+                continue;
+            }
+            if (rebuilt.length() > 0) {
+                rebuilt.append('\n');
+            }
+            rebuilt.append(rows[i]);
+        }
+        prefs().edit().putString(PREF_HISTORY, rebuilt.toString()).apply();
+        Toast.makeText(this, "Deleted.", Toast.LENGTH_SHORT).show();
+    }
+
     private void shareHistory(String[] rows) {
         StringBuilder text = new StringBuilder("TapeLens measurements\n");
         for (String row : rows) {
@@ -859,7 +997,12 @@ public class MainActivity extends Activity {
         final String[] shareRows = rows;
         new AlertDialog.Builder(this)
                 .setTitle("Saved on this phone")
-                .setItems(display, null)
+                .setItems(display, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        confirmDeleteRow(which);
+                    }
+                })
                 .setNeutralButton("Share", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {

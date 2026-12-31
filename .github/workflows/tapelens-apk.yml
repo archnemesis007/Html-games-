@@ -191,7 +191,13 @@ jobs:
               ('com/google/ar/core/Point.class', ('getOrientationMode',)),
               ('com/google/ar/core/Anchor.class', ('getPose', 'detach', 'getTrackingState')),
               ('com/google/ar/core/Session.class', ('resume', 'pause', 'close', 'setCameraTextureName',
-                                                     'setDisplayGeometry', 'configure', 'createAnchor')),
+                                                     'setDisplayGeometry', 'configure', 'createAnchor',
+                                                     'isDepthModeSupported', 'isSupported',
+                                                     'getSupportedCameraConfigs', 'setCameraConfig',
+                                                     'getCameraConfig')),
+              ('com/google/ar/core/CameraConfigFilter.class', ('setTargetFps', 'setDepthSensorUsage')),
+              ('com/google/ar/core/CameraConfig.class', ('getImageSize', 'getFlashMode')),
+              ('com/google/ar/core/Camera.class', ('getPose',)),
           ]:
               if cls not in names:
                   print('::error title=Missing class::' + cls)

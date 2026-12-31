@@ -6,10 +6,10 @@ import java.util.Locale;
 
 /**
  * All the measuring logic, deliberately free of Android imports so it can be exercised
- * on a plain JVM (see tools/test-native.sh).
+ * on a plain JVM.
  *
- * Units: world metres for lengths (ARCore's unit), square metres for area, degrees for
- * angle. Formatting to metric/imperial happens here too.
+ * Units: world metres for lengths (ARCore's unit), square metres for area, cubic metres for
+ * volume, degrees for angle and level. Formatting to metric/imperial happens here too.
  */
 public final class MeasureEngine {
 
@@ -18,11 +18,18 @@ public final class MeasureEngine {
     public static final int PATH = 2;
     public static final int AREA = 3;
     public static final int ANGLE = 4;
+    public static final int PERIMETER = 5;
+    public static final int VOLUME = 6;
+    public static final int LEVEL = 7;
+    public static final int DIAMETER = 8;
 
-    public static final String[] MODE_NAMES = {"Height", "Distance", "Path", "Area", "Angle"};
+    public static final String[] MODE_NAMES = {
+            "Height", "Distance", "Path", "Area", "Angle",
+            "Perimeter", "Volume", "Level", "Diameter"};
 
     private static final float M_PER_INCH = 0.0254f;
     private static final float SQFT_PER_SQM = 10.7639104f;
+    private static final float CUFT_PER_CUM = 35.3146667f;
 
     private final List<float[]> points = new ArrayList<float[]>();
     private final List<Boolean> horizontal = new ArrayList<Boolean>();
@@ -32,9 +39,12 @@ public final class MeasureEngine {
     /**
      * Device calibration: every length is multiplied by this before it is shown. 1.0 is
      * untouched; measuring 100 cm on a real 101 cm object wants 1.01. Areas scale squared,
-     * angles are left alone.
+     * volumes cubed, angles and levels are left alone.
      */
     private float scale = 1f;
+
+    /** Level mode has no points: the number comes from how the phone is held. */
+    private float tilt;
 
     /* ---------------------------- state ---------------------------- */
 
@@ -70,6 +80,15 @@ public final class MeasureEngine {
 
     public float scale() {
         return scale;
+    }
+
+    /** Level mode: positive when the phone points up, negative when it points down. */
+    public void setTilt(float degrees) {
+        tilt = degrees;
+    }
+
+    public float tilt() {
+        return tilt;
     }
 
     public int count() {
@@ -113,9 +132,6 @@ public final class MeasureEngine {
         if (mode == HEIGHT && points.isEmpty() && !isHorizontal) {
             return false;
         }
-        if (mode == ANGLE && points.size() >= 3) {
-            return false;
-        }
         points.add(new float[]{x, y, z});
         horizontal.add(isHorizontal);
         return true;
@@ -124,12 +140,17 @@ public final class MeasureEngine {
     /** How many points this mode accepts before it is done. */
     public int pointsAllowed() {
         switch (mode) {
+            case LEVEL:
+                return 0;
             case HEIGHT:
             case DISTANCE:
             case AREA:
+            case DIAMETER:
                 return 2;
             case ANGLE:
+            case VOLUME:
                 return 3;
+            case PERIMETER:
             case PATH:
             default:
                 return 16;
@@ -137,7 +158,17 @@ public final class MeasureEngine {
     }
 
     public int minimumPoints() {
-        return mode == ANGLE ? 3 : 2;
+        switch (mode) {
+            case LEVEL:
+                return 0;
+            case ANGLE:
+            case VOLUME:
+                return 3;
+            case PERIMETER:
+                return 3;
+            default:
+                return 2;
+        }
     }
 
     public boolean complete() {
@@ -174,9 +205,68 @@ public final class MeasureEngine {
         return total;
     }
 
+    /** Open path length plus the closing segment — the perimeter of a walked polygon. */
+    public static float closedPathLength(List<float[]> pts) {
+        int n = pts.size();
+        if (n < 2) {
+            return 0f;
+        }
+        float total = pathLength(pts);
+        if (n >= 3) {
+            total += distance(pts.get(n - 1), pts.get(0));
+        }
+        return total;
+    }
+
     /** Rectangle footprint of two opposite corners, measured on the horizontal plane. */
     public static float rectangleArea(float[] a, float[] b) {
         return Math.abs(b[0] - a[0]) * Math.abs(b[2] - a[2]);
+    }
+
+    /**
+     * Floor area of any polygon (shoelace on the XZ plane). This is what makes an L-shaped
+     * room measurable, which a rectangle simply cannot do.
+     */
+    public static float polygonArea(List<float[]> pts) {
+        int n = pts.size();
+        if (n < 3) {
+            return 0f;
+        }
+        float sum = 0f;
+        for (int i = 0; i < n; i++) {
+            float[] a = pts.get(i);
+            float[] b = pts.get((i + 1) % n);
+            sum += a[0] * b[2] - b[0] * a[2];
+        }
+        return Math.abs(sum) * 0.5f;
+    }
+
+    /** Axis-aligned box through the given corners. Three corners describe a real box. */
+    public static float boxVolume(List<float[]> pts) {
+        float[] extents = boxExtents(pts);
+        return extents[0] * extents[1] * extents[2];
+    }
+
+    /** {width, height, depth} of the box through the points, in metres. */
+    public static float[] boxExtents(List<float[]> pts) {
+        if (pts.isEmpty()) {
+            return new float[]{0f, 0f, 0f};
+        }
+        float minX = Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE;
+        float minZ = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE;
+        float maxY = -Float.MAX_VALUE;
+        float maxZ = -Float.MAX_VALUE;
+        for (float[] p : pts) {
+            minX = Math.min(minX, p[0]);
+            minY = Math.min(minY, p[1]);
+            minZ = Math.min(minZ, p[2]);
+            maxX = Math.max(maxX, p[0]);
+            maxY = Math.max(maxY, p[1]);
+            maxZ = Math.max(maxZ, p[2]);
+        }
+        return new float[]{maxX - minX, maxY - minY, maxZ - minZ};
     }
 
     /** Angle at {@code vertex}, in degrees, between the rays to {@code a} and {@code b}. */
@@ -194,13 +284,19 @@ public final class MeasureEngine {
     }
 
     /**
-     * The number the big readout shows. Metres for lengths, square metres for area,
-     * degrees for angle — the same units {@link #format} expects.
+     * The number the big readout shows. Metres for lengths, square metres for area, cubic
+     * metres for volume, degrees for angle and level — the same units {@link #format} expects.
      */
     public float value() {
+        if (mode == LEVEL) {
+            return tilt;
+        }
         float raw = valueOf(mode, points);
-        if (mode == AREA) {
-            return raw * scale * scale;
+        if (mode == AREA || mode == PERIMETER) {
+            return mode == AREA ? raw * scale * scale : raw;
+        }
+        if (mode == VOLUME) {
+            return raw * scale * scale * scale;
         }
         if (mode == ANGLE) {
             return raw;
@@ -214,16 +310,26 @@ public final class MeasureEngine {
             case HEIGHT:
                 return n >= 2 ? verticalGap(pts.get(0), pts.get(1)) : 0f;
             case DISTANCE:
+            case DIAMETER:
                 return n >= 2 ? distance(pts.get(0), pts.get(1)) : 0f;
             case PATH:
                 return n >= 2 ? pathLength(pts) : 0f;
+            case PERIMETER:
+                return n >= 3 ? closedPathLength(pts) : 0f;
             case AREA:
                 return n >= 2 ? rectangleArea(pts.get(0), pts.get(1)) : 0f;
+            case VOLUME:
+                return n >= 3 ? boxVolume(pts) : 0f;
             case ANGLE:
                 return n >= 3 ? angleDegrees(pts.get(0), pts.get(1), pts.get(2)) : 0f;
             default:
                 return 0f;
         }
+    }
+
+    /** Area of the polygon a PERIMETER measurement walks (also used by the subtitle). */
+    public float polygonAreaValue() {
+        return polygonArea(points) * scale * scale;
     }
 
     /* --------------------------- formatting --------------------------- */
@@ -238,7 +344,12 @@ public final class MeasureEngine {
                     ? fixed(value * SQFT_PER_SQM, 2) + " ft\u00B2"
                     : fixed(value, 2) + " m\u00B2";
         }
-        if (mode == ANGLE) {
+        if (mode == VOLUME) {
+            return imperial
+                    ? fixed(value * CUFT_PER_CUM, 2) + " ft\u00B3"
+                    : fixed(value, 2) + " m\u00B3";
+        }
+        if (mode == ANGLE || mode == LEVEL) {
             return fixed(value, 1) + "\u00B0";
         }
         if (mode == HEIGHT) {
@@ -265,6 +376,12 @@ public final class MeasureEngine {
         return fixed(metres, 2) + " m";
     }
 
+    public static String areaText(float squareMetres, boolean imperial) {
+        return imperial
+                ? fixed(squareMetres * SQFT_PER_SQM, 2) + " ft\u00B2"
+                : fixed(squareMetres, 2) + " m\u00B2";
+    }
+
     public static String feetInches(float metres) {
         float inches = metres / M_PER_INCH;
         int feet = (int) Math.floor(inches / 12f);
@@ -287,17 +404,40 @@ public final class MeasureEngine {
             }
             case DISTANCE:
                 return "point to point \u00B7 \u00B11\u20133 cm typical";
+            case DIAMETER: {
+                float diameter = value();
+                float circumference = (float) Math.PI * diameter;
+                return "\u2300 \u00B7 circumference " + lengthText(circumference, imperial);
+            }
             case PATH: {
                 float[] first = points.get(0);
                 float[] last = points.get(points.size() - 1);
                 return points.size() + " points \u00B7 "
                         + lengthText(distance(first, last), imperial) + " direct";
             }
+            case PERIMETER: {
+                int corners = points.size();
+                return corners + " corners \u00B7 floor area "
+                        + areaText(polygonAreaValue(), imperial);
+            }
             case AREA: {
                 float[] a = points.get(0);
                 float[] b = points.get(1);
                 return lengthText(Math.abs(b[0] - a[0]), imperial) + " \u00D7 "
                         + lengthText(Math.abs(b[2] - a[2]), imperial);
+            }
+            case VOLUME: {
+                float[] e = boxExtents(points);
+                float k = scale;
+                return lengthText(e[0] * k, imperial) + " \u00D7 "
+                        + lengthText(e[2] * k, imperial) + " \u00D7 "
+                        + lengthText(e[1] * k, imperial);
+            }
+            case LEVEL: {
+                float percent = (float) (Math.tan(Math.toRadians(tilt)) * 100.0);
+                String slope = fixed(Math.abs(percent), 1) + " % "
+                        + (percent >= 0f ? "up" : "down");
+                return slope + " \u00B7 aim at the far end of the slope";
             }
             case ANGLE:
                 return lengthText(distance(points.get(0), points.get(1)), imperial) + " and "
@@ -307,27 +447,44 @@ public final class MeasureEngine {
         }
     }
 
-    /** Hint shown in the status pill. */
+    /** Hint shown in the status pill. Every hint names both ways to place a point. */
     public String hint() {
         int n = points.size();
+        if (mode == LEVEL) {
+            return "Point the phone along the slope \u00B7 tap Save to keep it";
+        }
         switch (mode) {
             case HEIGHT:
-                if (n == 0) return "Aim at the floor between the feet, then tap \uFF0B";
-                if (n == 1) return "Now aim at the top of the head, then tap \uFF0B";
+                if (n == 0) return "Tap the floor between the feet";
+                if (n == 1) return "Now tap the top of the head";
                 return "Hold still \u2014 tap Save to keep it";
             case DISTANCE:
-                if (n == 0) return "Aim at the first point, then tap \uFF0B";
-                if (n == 1) return "Aim at the second point, then tap \uFF0B";
+            case DIAMETER:
+                if (n == 0) return mode == DIAMETER
+                        ? "Tap one edge of the round thing"
+                        : "Tap the first point";
+                if (n == 1) return mode == DIAMETER
+                        ? "Now tap the opposite edge"
+                        : "Now tap the second point";
                 return "Hold still \u2014 tap Save to keep it";
             case PATH:
-                if (n == 0) return "Aim at the start of the line, then tap \uFF0B";
-                return "Keep tapping \uFF0B to add more; Save when done";
+                if (n == 0) return "Tap the start of the line";
+                return "Keep tapping to add corners; Save when done";
+            case PERIMETER:
+                if (n == 0) return "Tap the first corner on the floor";
+                if (n < 3) return "Tap the next corner (" + n + " so far)";
+                return n + " corners \u00B7 tap more, or Save the perimeter";
             case AREA:
-                if (n == 0) return "Aim at one corner on the floor, then tap \uFF0B";
+                if (n == 0) return "Tap one corner on the floor";
                 if (n == 1) return "Now the opposite corner";
                 return "Hold still \u2014 tap Save to keep it";
+            case VOLUME:
+                if (n == 0) return "Tap the bottom corner of the box";
+                if (n == 1) return "Tap the corner along one edge";
+                if (n == 2) return "Now the top corner";
+                return "Hold still \u2014 tap Save to keep it";
             case ANGLE:
-                if (n == 0) return "Aim at the first end of the angle, then tap \uFF0B";
+                if (n == 0) return "Tap the first end of the angle";
                 if (n == 1) return "Now the corner (the vertex)";
                 if (n == 2) return "Now the other end of the angle";
                 return "Hold still \u2014 tap Save to keep it";
@@ -336,9 +493,11 @@ public final class MeasureEngine {
         }
     }
 
-    /** Label for the "add point" affordance, mode aware. */
-    public String actionLabel() {
-        return isFull() ? "Full" : "\uFF0B";
+    /** If this mode needs the floor as its first point, say so plainly. */
+    public String floorHint() {
+        return mode == HEIGHT && points.isEmpty()
+                ? "Point at the floor between their feet \u2014 a wall will not do"
+                : "";
     }
 
     private static String fixed(float value, int decimals) {

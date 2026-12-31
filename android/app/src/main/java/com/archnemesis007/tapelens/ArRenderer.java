@@ -12,9 +12,11 @@ import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import com.google.ar.core.Anchor;
 import com.google.ar.core.Camera;
+import com.google.ar.core.CameraConfig;
 import com.google.ar.core.Coordinates2d;
 import com.google.ar.core.DepthPoint;
 import com.google.ar.core.Frame;
@@ -168,6 +170,7 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private volatile boolean pendingBeginGather;
     private volatile boolean pendingEndGather;
     private volatile boolean pendingCapture;
+    private volatile int pendingTorch = -1;
     private volatile float pendingScale = Float.NaN;
     private volatile int aimOffsetX;
     private volatile int aimOffsetY;
@@ -244,6 +247,12 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     private final float[] screenTop = new float[2];
     private final float[] screenBottom = new float[2];
 
+    private CameraConfig plainConfig;
+    private CameraConfig torchConfig;
+
+    private final float[] tiltQuaternion = new float[4];
+    private long lastHudPost;
+
     private String labelText = "";
     private long lastLabelUpdate;
     private String lastHudKey = "";
@@ -309,6 +318,20 @@ final class ArRenderer implements GLSurfaceView.Renderer {
     void setAimOffset(int dx, int dy) {
         aimOffsetX = dx;
         aimOffsetY = dy;
+    }
+
+    /** Camera configurations chosen by the activity: plain, and one with the torch usable. */
+    void offerCameraConfigs(CameraConfig plain, CameraConfig torch) {
+        plainConfig = plain;
+        torchConfig = torch;
+    }
+
+    boolean torchAvailable() {
+        return torchConfig != null;
+    }
+
+    void requestTorch(boolean on) {
+        pendingTorch = on ? 1 : 0;
     }
 
     /** Tap-to-measure: put a point where the finger touched the image. */
@@ -378,11 +401,15 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             frame = activeSession.update();
         } catch (CameraNotAvailableException e) {
             return;
+        } catch (RuntimeException e) {
+            // The activity may have paused or closed the session while this frame was queued.
+            return;
         }
         if (frame == null) {
             return;
         }
         Camera camera = frame.getCamera();
+        updateTilt(camera);
 
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
@@ -470,6 +497,45 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             pendingSave = false;
             handleSave();
         }
+        int torch = pendingTorch;
+        if (torch >= 0) {
+            pendingTorch = -1;
+            applyTorch(torch == 1);
+        }
+    }
+
+    /**
+     * Level mode: the camera's own view direction against the horizon. ARCore's world Y is
+     * up, so the forward vector's Y component *is* the sine of the pitch.
+     */
+    private void updateTilt(Camera camera) {
+        Pose pose = camera.getPose();
+        if (pose == null) {
+            return;
+        }
+        pose.getRotationQuaternion(tiltQuaternion, 0);
+        float qx = tiltQuaternion[0];
+        float qy = tiltQuaternion[1];
+        float qz = tiltQuaternion[2];
+        float qw = tiltQuaternion[3];
+        // forward = rotate((0,0,-1)) — its Y component is 2*qw*qx - 2*qz*qy
+        float forwardY = 2f * (qw * qx - qz * qy);
+        forwardY = Math.max(-1f, Math.min(1f, forwardY));
+        engine.setTilt((float) Math.toDegrees(Math.asin(forwardY)));
+    }
+
+    private void applyTorch(boolean on) {
+        Session activeSession = session;
+        CameraConfig target = on ? torchConfig : plainConfig;
+        if (activeSession == null || target == null) {
+            toast(on ? "This camera cannot hold the torch on." : "Torch is not available.");
+            return;
+        }
+        try {
+            activeSession.setCameraConfig(target);
+        } catch (RuntimeException e) {
+            toast("Could not switch the camera (" + e.getClass().getSimpleName() + ").");
+        }
     }
 
     private void handleAdd() {
@@ -498,6 +564,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
 
     /** Adds the point, anchors it in the world, and tells the HUD + haptics. */
     private void placePoint(float px, float py, float pz, boolean horizontal, float[] rotation) {
+        if (engine.mode() == MeasureEngine.LEVEL) {
+            toast("Level mode needs no points \u2014 aim, read, then Save.");
+            return;
+        }
         if (!engine.addPoint(px, py, pz, horizontal)) {
             if (engine.wantsFloorNow()) {
                 toast("That looks like a wall \u2014 measure from the floor, not the wall.");
@@ -537,7 +607,15 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             toast("Not enough points yet.");
             return;
         }
-        listener.onSaved(engine.modeName(), engine.formatted(), System.currentTimeMillis());
+        final String modeName = engine.modeName();
+        final String valueText = engine.formatted();
+        final long stamp = System.currentTimeMillis();
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                listener.onSaved(modeName, valueText, stamp);
+            }
+        });
         engine.clear();
         detachAnchors();
         publishHud(true);
@@ -650,6 +728,10 @@ final class ArRenderer implements GLSurfaceView.Renderer {
      */
     private void handleTap(Frame frame) {
         pendingTap = false;
+        if (engine.mode() == MeasureEngine.LEVEL) {
+            toast("Level mode needs no points \u2014 aim, read, then Save.");
+            return;
+        }
         float x = clamp(tapPixelX, 1f, viewportWidth - 1f);
         float y = clamp(tapPixelY, 1f, viewportHeight - 1f);
         boolean wantsFloor = engine.wantsFloorNow();
@@ -770,7 +852,25 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         int mode = engine.mode();
 
         if (count >= 2) {
-            if (mode == MeasureEngine.PATH) {
+            if (mode == MeasureEngine.PERIMETER && count >= 3) {
+                for (int i = 1; i < count; i++) {
+                    if (visible[i - 1] && visible[i]) {
+                        addLine(screen[i - 1], depth[i - 1], screen[i], depth[i],
+                                width, height, 4f, 0.30f, 0.88f, 1f, 0.95f);
+                    }
+                }
+                // The closing segment is what turns a path into a room.
+                if (visible[count - 1] && visible[0]) {
+                    addLine(screen[count - 1], depth[count - 1], screen[0], depth[0],
+                            width, height, 4f, 1f, 0.75f, 0.35f, 0.95f);
+                }
+                labelFrom = count - 1;
+                labelTo = 0;
+            } else if (mode == MeasureEngine.VOLUME && count >= 3) {
+                drawBoxVolume();
+                labelFrom = 0;
+                labelTo = 2;
+            } else if (mode == MeasureEngine.PATH) {
                 for (int i = 1; i < count; i++) {
                     if (visible[i - 1] && visible[i]) {
                         addLine(screen[i - 1], depth[i - 1], screen[i], depth[i],
@@ -815,6 +915,52 @@ final class ArRenderer implements GLSurfaceView.Renderer {
             float labelY = (screen[labelFrom][1] + screen[labelTo][1]) / 2f - 64f;
             float labelZ = (depth[labelFrom] + depth[labelTo]) / 2f;
             drawLabel(labelX, labelY, labelZ, "\u2248 " + engine.formatted());
+        }
+    }
+
+    /** Draws the twelve edges of the box through the tapped corners. */
+    private void drawBoxVolume() {
+        int count = engine.count();
+        if (count < 2) {
+            return;
+        }
+        float minX = Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE;
+        float minZ = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE;
+        float maxY = -Float.MAX_VALUE;
+        float maxZ = -Float.MAX_VALUE;
+        for (int i = 0; i < count; i++) {
+            float[] p = engine.point(i);
+            minX = Math.min(minX, p[0]);
+            minY = Math.min(minY, p[1]);
+            minZ = Math.min(minZ, p[2]);
+            maxX = Math.max(maxX, p[0]);
+            maxY = Math.max(maxY, p[1]);
+            maxZ = Math.max(maxZ, p[2]);
+        }
+
+        float[][] screen = new float[8][2];
+        float[] depth = new float[8];
+        boolean[] visible = new boolean[8];
+        for (int i = 0; i < 8; i++) {
+            float x = ((i & 1) != 0) ? maxX : minX;
+            float y = ((i & 2) != 0) ? maxY : minY;
+            float z = ((i & 4) != 0) ? maxZ : minZ;
+            visible[i] = Projector.project(modelViewProjection, x, y, z,
+                    viewportWidth, viewportHeight, screen[i], ndcZ);
+            depth[i] = ndcZ[0];
+        }
+
+        int[][] edges = {
+                {0, 1}, {2, 3}, {4, 5}, {6, 7},
+                {0, 2}, {1, 3}, {4, 6}, {5, 7},
+                {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (int[] edge : edges) {
+            if (visible[edge[0]] && visible[edge[1]]) {
+                addLine(screen[edge[0]], depth[edge[0]], screen[edge[1]], depth[edge[1]],
+                        viewportWidth, viewportHeight, 4f, 0.30f, 0.88f, 1f, 0.9f);
+            }
         }
     }
 
@@ -1155,6 +1301,13 @@ final class ArRenderer implements GLSurfaceView.Renderer {
         if (!force && key.equals(lastHudKey)) {
             return;
         }
+        // LEVEL changes every frame; 12 updates a second is plenty and keeps the main
+        // thread free for the camera surface.
+        long now = SystemClock.uptimeMillis();
+        if (!force && now - lastHudPost < 80L) {
+            return;
+        }
+        lastHudPost = now;
         lastHudKey = key;
 
         final HudState state = new HudState();
