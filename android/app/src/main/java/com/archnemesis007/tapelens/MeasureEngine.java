@@ -292,15 +292,16 @@ public final class MeasureEngine {
             return tilt;
         }
         float raw = valueOf(mode, points);
-        if (mode == AREA || mode == PERIMETER) {
-            return mode == AREA ? raw * scale * scale : raw;
+        if (mode == ANGLE) {
+            return raw;
+        }
+        if (mode == AREA) {
+            return raw * scale * scale;
         }
         if (mode == VOLUME) {
             return raw * scale * scale * scale;
         }
-        if (mode == ANGLE) {
-            return raw;
-        }
+        // Every length — height, distance, path, perimeter, diameter — gets the same factor.
         return raw * scale;
     }
 
